@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "seed": "node scripts/seed-demo.js",
+    "test:api": "node scripts/smoke-test.js",
     "postinstall": "npm rebuild bcrypt --build-from-source"
   },
   "dependencies": {

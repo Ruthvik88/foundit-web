@@ -10,6 +10,9 @@
 - **Report lost or found items** with photos, categories, and verification questions
 - **Search & filter** by keyword, category, and item type
 - **Verification flow** — claimers must answer a secret question set by the reporter
+- **Private contact details** — shared with the other party after a claim is verified
+- **Claim activity** — arrange a handoff and confirm when an item was returned
+- **Suggested matches** — recent found reports ranked by title, category, and location
 - **Email notifications** when an item is claimed
 - **Image uploads** via Cloudinary
 - **JWT authentication** with bcrypt password hashing
@@ -42,7 +45,8 @@ campusclaim/
     ├── index.html
     ├── style.css
     ├── app.js
-    └── vercel.json         # Vercel SPA rewrite
+    ├── api-config.js      # Shared frontend API URL
+    └── vercel.json         # Vercel admin route
 ```
 
 ---
@@ -69,6 +73,12 @@ npm install
 createdb campusclaim
 psql -d campusclaim -f schema.sql
 psql -d campusclaim -f seed.sql
+```
+
+For an existing database, apply the campus pilot migration before starting the updated server:
+
+```bash
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/001-campus-pilot.sql
 ```
 
 ### 3. Configure Environment
@@ -108,6 +118,18 @@ Open `frontend/index.html` with VS Code Live Server (port 5500) or any static fi
 
 > **Tip:** The backend CORS config allows `localhost:5500` and `127.0.0.1:5500` by default.
 
+### 6. Grant moderation access
+
+Register the staff member's account through FoundIt, then grant that account access using a database administrator connection:
+
+```sql
+UPDATE users SET is_admin = TRUE WHERE email = 'moderator@example.edu';
+```
+
+The moderator can then sign in at `admin.html` or `/admin` on Vercel. To revoke access, set `is_admin` to `FALSE`. Remove the old `ADMIN_KEY` from your deployment configuration. Rotate any real Cloudinary or email credentials previously committed to the repository.
+
+To use the existing API smoke script against a local test instance, set `SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` for a test moderator account, then run `npm run test:api` from `backend`. The script creates and deletes test listings.
+
 ---
 
 ## API Reference
@@ -125,15 +147,21 @@ Open `frontend/index.html` with VS Code Live Server (port 5500) or any static fi
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | GET | `/api/items` | No | List items (query: `type`, `category`, `q`, `status`) |
+| GET | `/api/items/stats` | No | Active reports and confirmed returns |
 | GET | `/api/items/:id` | No | Get single item |
 | POST | `/api/items` | JWT | Create item (multipart/form-data with optional `image`) |
-| PATCH | `/api/items/:id/claim` | JWT | Verify answer & claim item |
+| GET | `/api/items/:id/suggestions` | Reporter | Recent found reports similar to the user's lost report |
+| PATCH | `/api/items/:id/claim` | JWT | Verify answer, claim item, and get reporter contact details |
+| PATCH | `/api/items/:id/return` | Reporter | Confirm the handoff |
+| PATCH | `/api/items/:id/expire` | Admin | Close an active report |
+| DELETE | `/api/items/:id` | Admin | Remove a report |
 
 ### Matches
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | GET | `/api/matches/my` | JWT | Items claimed by current user |
+| GET | `/api/matches/incoming` | JWT | Verified claims on the current user's reports |
 
 ### Health
 
@@ -163,8 +191,8 @@ Open `frontend/index.html` with VS Code Live Server (port 5500) or any static fi
 1. Push the `frontend/` folder to a GitHub repo (or the same repo)
 2. Import on [Vercel](https://vercel.com)
 3. Set the root directory to `frontend/`
-4. Update `API_BASE` in `app.js` to your Railway backend URL
-5. Deploy — `vercel.json` handles SPA routing
+4. Set `configuredApiBase` in `api-config.js` to your public Railway backend URL (HTTPS). Both frontend pages use it.
+5. Deploy. The frontend serves the listings at `/` and moderation at `/admin`.
 
 ---
 

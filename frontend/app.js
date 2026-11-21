@@ -3,7 +3,7 @@
 //  Connects to Express backend via fetch() API calls
 // ═══════════════════════════════════════════════════════════════
 
-const API_BASE = 'https://foundit-web.onrender.com';
+const API_BASE = window.FOUNDIT_API_BASE.replace(/\/+$/, '');
 
 // ── State ────────────────────────────────────────────────────
 let items = [];
@@ -18,7 +18,9 @@ let hasMore = false;
 let isLoadingMore = false;
 let selectedImageFile = null;
 let activeDialogItemId = null;
-let activeVerifyItemId = null;
+let dialogItem = null;
+let activeVerifyItem = null;
+let activityRequest = 0;
 let currentUser = null;
 let debounceTimer = null;
 
@@ -36,7 +38,9 @@ const emptyState = document.getElementById('emptyState');
 const loadingState = document.getElementById('loadingState');
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabIndicator = document.querySelector('.tab-indicator');
-const catBtns = document.querySelectorAll('.cat-btn');
+// NOTE: category buttons are scoped to #categoryFilter so the status-filter
+// buttons (which share the .cat-btn class) don't trigger category filtering.
+const catBtns = document.querySelectorAll('#categoryFilter .cat-btn[data-cat]');
 const searchInput = document.getElementById('searchInput');
 
 const fabBtn = document.getElementById('fabBtn');
@@ -67,9 +71,6 @@ const verifyItemCategory = document.getElementById('verifyItemCategory');
 const verifyItemDate = document.getElementById('verifyItemDate');
 const verifyItemLocation = document.getElementById('verifyItemLocation');
 
-const verifyContactLabel = document.getElementById('verifyContactLabel');
-const verifyContactValue = document.getElementById('verifyContactValue');
-const copyContactBtn = document.getElementById('copyContactBtn');
 const verifyQuestionLabel = document.getElementById('verifyQuestionLabel');
 const verifyQuestionText = document.getElementById('verifyQuestionText');
 const verifyAnswerInput = document.getElementById('verifyAnswerInput');
@@ -128,12 +129,12 @@ function getDialogAction(item) {
     if (item.type === 'lost') {
         return {
             label: 'I found this item',
-            note: 'We will mark this listing as reunited and show the owner contact details.'
+            note: "Answer the reporter’s question to get their contact details."
         };
     }
     return {
         label: 'This item is mine',
-        note: 'We will mark this listing as claimed and show the finder contact details.'
+        note: "Answer the reporter’s question to get their contact details."
     };
 }
 
@@ -149,8 +150,8 @@ function mapItem(apiItem) {
         date: apiItem.date_reported,
         location: apiItem.location,
         description: apiItem.description || '',
-        contact: apiItem.contact_info,
-        contactName: apiItem.contact_name,
+        reportedBy: apiItem.reported_by,
+        expiresAt: apiItem.expires_at,
         icon: apiItem.emoji,
         image: apiItem.image_url,
         question: apiItem.verification_question,
@@ -230,6 +231,7 @@ function updateAuthUI() {
         `;
         document.getElementById('signInBtn').addEventListener('click', openAuthModal);
     }
+    loadClaimActivity();
 }
 
 function renderProfile() {
@@ -334,6 +336,11 @@ function requireAuthAction(actionName) {
 function signOut() {
     clearToken();
     currentUser = null;
+    activeVerifyItem = null;
+    successContactValue.textContent = '';
+    emailContactBtn.removeAttribute('href');
+    closeItemDialog();
+    showView('main');
     updateAuthUI();
     showToast('Signed out');
 }
@@ -376,7 +383,7 @@ async function fetchItems(append = false) {
         if (activeCategory !== 'all') params.set('category', activeCategory);
         if (searchQuery.trim()) params.set('q', searchQuery.trim());
         if (activeLocation.trim()) params.set('location', activeLocation.trim());
-        if (activeStatus !== 'active' && activeStatus !== 'all') params.set('status', activeStatus);
+        params.set('status', activeStatus);
         
         params.set('limit', PAGE_SIZE);
         params.set('offset', currentOffset);
@@ -411,8 +418,6 @@ async function fetchItems(append = false) {
             statsSection.style.display = searchQuery.trim() ? 'none' : '';
         }
 
-        updateStats();
-        updateNotificationBadge();
         renderItems();
         
         const loadBtn = document.getElementById('loadMoreBtn');
@@ -468,6 +473,94 @@ async function claimItem(itemId, answer) {
     return data;
 }
 
+async function readApi(path, method = 'GET') {
+    const response = await fetch(`${API_BASE}/api/${path}`, {
+        method,
+        headers: authHeaders(),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not complete this request.');
+    return data;
+}
+
+function renderClaims(list, claims, incoming) {
+    if (!claims.length) {
+        list.textContent = incoming ? 'No claims on your reports yet.' : "You haven’t claimed any items yet.";
+        return;
+    }
+    list.innerHTML = claims.map(claim => {
+        const pending = claim.status === 'claimed';
+        const contact = incoming ? claim.claimed_by_email : claim.contact_info;
+        const status = pending ? 'Ready for handoff' : claim.status === 'returned' ? 'Returned' : 'Closed';
+        const contactName = incoming ? claim.claimed_by_name : claim.contact_name;
+        return `
+            <article class="notification-card">
+                <div class="notif-content">
+                    <div class="notif-header">
+                        <h4>${escapeHtml(claim.title)}</h4>
+                        <span class="notif-time">${status}</span>
+                    </div>
+                    ${pending ? `<p>Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.</p>` : ''}
+                    ${pending && contact ? `<p>Contact: ${escapeHtml(contact)}</p>` : ''}
+                    ${pending && incoming ? `<button type="button" class="notif-action-btn primary"
+                        data-return-item="${escapeHtml(claim.id)}">Mark as returned</button>` : ''}
+                </div>
+            </article>`;
+    }).join('');
+}
+
+async function loadClaimActivity(showLoading = false) {
+    const request = ++activityRequest;
+    const incoming = document.getElementById('incomingClaims');
+    const outgoing = document.getElementById('outgoingClaims');
+    const review = document.getElementById('reviewClaims');
+    const badge = document.getElementById('notificationBadge');
+    if (!currentUser) {
+        badge.style.display = 'none';
+        [incoming, outgoing, review].forEach(list => list.replaceChildren());
+        return;
+    }
+    if (showLoading) [incoming, outgoing, review].forEach(list => { list.textContent = 'Loading claims…'; });
+
+    await Promise.all([
+        readApi('matches/incoming').then(claims => {
+            if (request !== activityRequest) return;
+            renderClaims(incoming, claims, true);
+            renderClaims(review, claims, true);
+            const pending = new Set(claims.filter(claim => claim.status === 'claimed').map(claim => claim.id)).size;
+            badge.textContent = pending;
+            badge.style.display = pending ? 'flex' : 'none';
+        }).catch(() => {
+            if (request !== activityRequest) return;
+            badge.style.display = 'none';
+            incoming.textContent = review.textContent = 'Could not load claims on your reports.';
+        }),
+        readApi('matches/my').then(claims => {
+            if (request === activityRequest) renderClaims(outgoing, claims, false);
+        }).catch(() => {
+            if (request === activityRequest) outgoing.textContent = 'Could not load the items you claimed.';
+        }),
+    ]);
+}
+
+async function confirmReturn(button) {
+    if (!requireAuthAction('confirm this return')) return;
+    if (!window.confirm('Has this item been handed back to its owner?')) return;
+    button.disabled = true;
+    try {
+        await readApi(`items/${button.dataset.returnItem}/return`, 'PATCH');
+        if (itemDialog.contains(button)) closeItemDialog();
+        showToast('Item marked as returned.');
+        loadClaimActivity();
+        fetchItems();
+        updateStats();
+    } catch (err) {
+        showToast(err.message);
+    } finally {
+        button.disabled = false;
+    }
+}
+
 // ── Initialize ───────────────────────────────────────────────
 async function init() {
     if (localStorage.getItem('cc_pref_darkmode') === 'true') {
@@ -476,6 +569,7 @@ async function init() {
     await checkAuth();
     setupEventListeners();
     fetchItems();
+    updateStats();
 }
 
 // ── Render Logic ─────────────────────────────────────────────
@@ -502,13 +596,13 @@ function renderItems() {
 
             const dateStr = formatItemDate(item.date);
             const cardMedia = item.image
-                ? `<div class="item-photo"><img src="${item.image}" alt="${escapeHtml(item.name)}"></div>`
+                ? `<div class="item-photo"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}"></div>`
                 : `<div class="item-icon-wrapper">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
 
             card.innerHTML = `
                 <div class="item-card-image-container">
                     ${cardMedia}
-                    <div class="item-status ${item.type}">${escapeHtml(item.type)}</div>
+                    <div class="item-status ${item.type}">${escapeHtml(item.type)}${item.status === 'active' ? '' : ` · ${escapeHtml(item.status)}`}</div>
                 </div>
                 <div class="item-card-content">
                     <h3 class="item-title">${escapeHtml(item.name)}</h3>
@@ -527,11 +621,11 @@ function renderItems() {
                 </div>
             `;
 
-            card.addEventListener('click', () => openItemDialog(item.id));
+            card.addEventListener('click', () => openItemDialog(item));
             card.addEventListener('keydown', (event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    openItemDialog(item.id);
+                    openItemDialog(item);
                 }
             });
 
@@ -540,30 +634,15 @@ function renderItems() {
     }
 }
 
-function updateStats() {
-    const activeCount = items.length;
-    if (statActive) statActive.textContent = activeCount;
-    // Returned count: keep the original seed of 24 + any we don't have visibility into
-    if (statReturned) statReturned.textContent = 24;
-}
-
-function updateNotificationBadge() {
-    const badgeEl = document.getElementById('notificationBadge');
-    if (!badgeEl) return;
-
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-
-    const unreadCount = items.filter(item => {
-        const reportDate = new Date(item.date);
-        return reportDate >= sevenDaysAgo;
-    }).length;
-
-    if (unreadCount > 0) {
-        badgeEl.textContent = unreadCount;
-        badgeEl.style.display = 'flex';
-    } else {
-        badgeEl.style.display = 'none';
+async function updateStats() {
+    const counters = [statActive, statReturned, document.getElementById('impactReturned')];
+    try {
+        const { active, returned } = await readApi('items/stats');
+        [active, returned, returned].forEach((count, index) => {
+            counters[index].textContent = count.toLocaleString();
+        });
+    } catch (_) {
+        counters.forEach(counter => { counter.textContent = '—'; });
     }
 }
 
@@ -579,31 +658,9 @@ function setupEventListeners() {
         });
     });
 
-    // Upload Proof File Trigger
-    const uploadArea = document.querySelector('.upload-area');
-    const verifyProofFile = document.getElementById('verifyProofFile');
-    if (uploadArea && verifyProofFile) {
-        uploadArea.addEventListener('click', () => {
-            verifyProofFile.click();
-        });
-        verifyProofFile.addEventListener('change', (e) => {
-            if (e.target.files.length > 0) {
-                const fileName = e.target.files[0].name;
-                uploadArea.querySelector('strong').textContent = fileName;
-                uploadArea.querySelector('span').textContent = 'File selected. Ready to submit.';
-            } else {
-                uploadArea.querySelector('strong').textContent = 'Click to upload or drag and drop';
-                uploadArea.querySelector('span').textContent = 'SVG, PNG, JPG or PDF (max. 5MB)';
-            }
-        });
-    }
-
-    // Notification Action Button Routing
-    document.querySelectorAll('.notif-action-btn.primary').forEach(btn => {
-        btn.addEventListener('click', () => {
-            showView('main');
-            if (items.length > 0) openItemDialog(items[0].id);
-        });
+    document.addEventListener('click', event => {
+        const button = event.target.closest('[data-return-item]');
+        if (button) confirmReturn(button);
     });
 
     const navReportBtn = document.getElementById('navReportBtn');
@@ -625,10 +682,13 @@ function setupEventListeners() {
             btn.classList.add('active');
             activeTab = btn.dataset.tab;
 
-            if (activeTab === 'found') {
-                tabIndicator.style.transform = 'translateX(100%)';
-            } else {
-                tabIndicator.style.transform = 'translateX(0)';
+            // The sliding indicator only exists in older layouts — guard it.
+            if (tabIndicator) {
+                if (activeTab === 'found') {
+                    tabIndicator.style.transform = 'translateX(100%)';
+                } else {
+                    tabIndicator.style.transform = 'translateX(0)';
+                }
             }
 
             fetchItems(); // Re-fetch from API with new filter
@@ -747,12 +807,11 @@ function setupEventListeners() {
         const actionButton = event.target.closest('[data-dialog-action]');
         if (!actionButton) return;
         if (!requireAuthAction('claim this item')) return;
-        initiateVerification(actionButton.dataset.itemId);
+        initiateVerification(dialogItem);
     });
 
     // Verification View
     verifyBackBtn.addEventListener('click', () => showView('main'));
-    if (copyContactBtn) copyContactBtn.addEventListener('click', copyContactToClipboard);
     submitVerifyBtn.addEventListener('click', submitVerification);
     if (cancelVerifyBtn) cancelVerifyBtn.addEventListener('click', () => showView('main'));
     verifyAnswerInput.addEventListener('keydown', (e) => {
@@ -761,9 +820,8 @@ function setupEventListeners() {
 
     // Success View
     successDoneBtn.addEventListener('click', () => {
-        fetchItems(); // Refresh the list
-        showView('main');
-        activeVerifyItemId = null;
+        showView('activity');
+        activeVerifyItem = null;
     });
 
     // Report Form Submit — POST to API
@@ -801,12 +859,18 @@ function setupEventListeners() {
 
             // Switch to the tab of the submitted item
             const targetTabBtn = document.querySelector(`.tab-btn[data-tab="${newItem.type}"]`);
-            targetTabBtn.click(); // This triggers fetchItems()
+            if (targetTabBtn) {
+                targetTabBtn.click(); // This triggers fetchItems()
+            } else {
+                fetchItems();
+            }
 
             closePanel();
             reportForm.reset();
             clearSelectedImage();
             showToast('Item reported successfully!');
+            updateStats();
+            if (newItem.type === 'lost') openItemDialog(newItem);
         } catch (err) {
             console.error('Submit error:', err);
             showToast(err.message || 'Failed to submit report');
@@ -957,11 +1021,12 @@ function clearSelectedImage() {
 }
 
 // ── Item Dialog ──────────────────────────────────────────────
-function openItemDialog(itemId) {
-    const item = items.find(currentItem => currentItem.id === itemId);
-    if (!item) return;
-
-    activeDialogItemId = itemId;
+function openItemDialog(item) {
+    activeDialogItemId = item.id;
+    dialogItem = item;
+    const ownReport = currentUser && currentUser.id === item.reportedBy;
+    const available = item.status === 'active' && new Date(item.expiresAt) > new Date();
+    const showSuggestions = ownReport && item.type === 'lost' && available;
     const action = getDialogAction(item);
     const dateStr = new Date(item.date).toLocaleDateString('en-US', {
         weekday: 'short',
@@ -970,7 +1035,7 @@ function openItemDialog(itemId) {
         year: 'numeric'
     });
     const dialogMedia = item.image
-        ? `<div class="dialog-photo"><img src="${item.image}" alt="${escapeHtml(item.name)}"></div>`
+        ? `<div class="dialog-photo"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}"></div>`
         : `<div class="dialog-icon">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
 
     dialogContent.innerHTML = `
@@ -996,28 +1061,61 @@ function openItemDialog(itemId) {
                 <strong>${escapeHtml(item.location)}</strong>
             </div>
             <div>
-                <span>Contact</span>
-                <strong>${escapeHtml(item.contact)}</strong>
+                <span>Status</span>
+                <strong>${escapeHtml(item.status)}</strong>
             </div>
         </div>
-        <div class="dialog-action-box">
+        ${available && !ownReport ? `<div class="dialog-action-box">
             <p>${action.note}</p>
-            <button type="button" class="submit-btn dialog-action-btn" data-dialog-action="reunited" data-item-id="${item.id}">
+            <button type="button" class="submit-btn dialog-action-btn" data-dialog-action="claim">
                 ${action.label}
             </button>
-        </div>
+        </div>` : ''}
+        ${ownReport && item.status === 'claimed' ? `<div class="dialog-action-box">
+            <p>Confirm the return after the handoff.</p>
+            <button type="button" class="submit-btn dialog-action-btn"
+                data-return-item="${escapeHtml(item.id)}">Mark as returned</button>
+        </div>` : ''}
+        ${showSuggestions ? `<section class="dialog-action-box dialog-suggestions">
+            <h3>Suggested matches</h3>
+            <div class="notification-list" id="suggestedMatches" aria-live="polite">Looking for found items…</div>
+        </section>` : ''}
     `;
 
     itemDialogOverlay.classList.add('active');
     itemDialog.classList.add('active');
     document.body.style.overflow = 'hidden';
     closeDialogBtn.focus();
+    if (showSuggestions) loadSuggestions(item.id, dialogContent.querySelector('#suggestedMatches'));
+}
+
+async function loadSuggestions(itemId, list) {
+    try {
+        const suggestions = await readApi(`items/${itemId}/suggestions`);
+        if (!list.isConnected || activeDialogItemId !== itemId) return;
+        if (!suggestions.length) {
+            list.textContent = 'No similar found reports yet. Check back as new reports come in.';
+            return;
+        }
+        list.replaceChildren(...suggestions.map(suggestion => {
+            const item = mapItem(suggestion);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'cat-btn';
+            button.textContent = `${item.name} · ${item.location}`;
+            button.addEventListener('click', () => openItemDialog(item));
+            return button;
+        }));
+    } catch (_) {
+        if (list.isConnected) list.textContent = 'Could not load suggested matches.';
+    }
 }
 
 function closeItemDialog() {
     if (!itemDialog.classList.contains('active')) return;
 
     activeDialogItemId = null;
+    dialogItem = null;
     itemDialogOverlay.classList.remove('active');
     itemDialog.classList.remove('active');
     document.body.style.overflow = formPanel.classList.contains('active') ? 'hidden' : '';
@@ -1040,10 +1138,7 @@ function showView(viewName) {
         if (!requireAuthAction(actionName)) return;
     }
 
-    if (viewName === 'verification' && !activeVerifyItemId && items.length > 0) {
-        activeVerifyItemId = items[0].id;
-        populateVerification(items[0]);
-    }
+    if (viewName === 'verification' && !activeVerifyItem) return;
 
     // Hide all views
     [mainView, verificationView, successView, profileView, activityView, reviewClaimsView, impactView].forEach(view => {
@@ -1076,14 +1171,16 @@ function showView(viewName) {
         profileView.classList.add('active-view');
     } else if (viewName === 'activity') {
         activityView.classList.add('active-view');
+        loadClaimActivity(true);
     } else if (viewName === 'review-claims') {
         reviewClaimsView.classList.add('active-view');
+        loadClaimActivity(true);
     } else if (viewName === 'verification') {
         if (verifyAnswerInput) {
             verifyAnswerInput.value = '';
             verifyAnswerInput.classList.remove('input-error', 'input-success');
         }
-        if (verifyErrorMsg) verifyErrorMsg.style.display = 'none';
+        verifyErrorMsg.hidden = true;
         verificationView.classList.add('active-view');
         if (verifyAnswerInput) verifyAnswerInput.focus();
     } else if (viewName === 'success') {
@@ -1097,7 +1194,7 @@ function showView(viewName) {
 // ── Verification Flow ────────────────────────────────────────
 function populateVerification(item) {
     const verifyMedia = item.image
-        ? `<img src="${item.image}" alt="${escapeHtml(item.name)}">`
+        ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}">`
         : `<div class="verify-item-icon">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
     if (verifyItemMedia) verifyItemMedia.innerHTML = verifyMedia;
     if (verifySummaryIcon) verifySummaryIcon.innerHTML = verifyMedia;
@@ -1124,19 +1221,15 @@ function populateVerification(item) {
     }
     verifyItemLocation.textContent = item.location;
 
-    if (verifyContactLabel) verifyContactLabel.textContent = item.type === 'lost' ? 'Owner Contact' : 'Finder Contact';
-    if (verifyContactValue) verifyContactValue.textContent = item.contact;
-
     const question = item.question || 'What color or distinguishing feature does this item have?';
     if (verifyQuestionLabel) verifyQuestionLabel.textContent = question;
     if (verifyQuestionText) verifyQuestionText.textContent = question;
 }
 
-function initiateVerification(itemId) {
-    const item = items.find(currentItem => currentItem.id === itemId);
+function initiateVerification(item) {
     if (!item) return;
 
-    activeVerifyItemId = itemId;
+    activeVerifyItem = item;
     populateVerification(item);
 
     closeItemDialog();
@@ -1144,68 +1237,59 @@ function initiateVerification(itemId) {
 }
 
 async function submitVerification() {
-    const item = items.find(currentItem => currentItem.id === activeVerifyItemId);
-    if (!item) return;
+    const item = activeVerifyItem;
+    if (!item || submitVerifyBtn.disabled || !requireAuthAction('verify this claim')) return;
 
     const userAnswer = verifyAnswerInput.value.trim();
     if (!userAnswer) {
         verifyAnswerInput.classList.add('input-error');
-        if (verifyErrorMsg) verifyErrorMsg.style.display = 'flex';
+        verifyErrorMsg.textContent = 'Enter your answer to continue.';
+        verifyErrorMsg.hidden = false;
         return;
     }
 
     // Disable button during API call
     submitVerifyBtn.disabled = true;
     submitVerifyBtn.textContent = 'Verifying...';
+    const token = getToken();
 
     try {
         const data = await claimItem(item.id, userAnswer);
+        if (token !== getToken()) return;
+        fetchItems();
+        updateStats();
+        loadClaimActivity();
+        if (!verificationView.classList.contains('active-view') || activeVerifyItem !== item) return;
 
         verifyAnswerInput.classList.remove('input-error');
         verifyAnswerInput.classList.add('input-success');
-        if (verifyErrorMsg) verifyErrorMsg.style.display = 'none';
+        verifyErrorMsg.hidden = true;
 
         // Show success screen
-        successContactValue.textContent = item.contact;
-        emailContactBtn.href = `mailto:${item.contact}?subject=Re: ${encodeURIComponent(item.name)} Match on FoundIt`;
-
-        setTimeout(() => {
-            showView('success');
-        }, 400);
+        const contact = data.item.contact_info || '';
+        const isEmail = /^[^\s@?,;&]+@[^\s@?,;&]+\.[^\s@?,;&]+$/.test(contact);
+        successContactValue.textContent = contact;
+        emailContactBtn.hidden = !isEmail;
+        emailContactBtn.style.display = isEmail ? '' : 'none';
+        if (isEmail) {
+            emailContactBtn.href = `mailto:${encodeURIComponent(contact).replace('%40', '@')}?subject=${encodeURIComponent(`FoundIt claim: ${item.name}`)}`;
+        } else {
+            emailContactBtn.removeAttribute('href');
+        }
+        showView('success');
     } catch (err) {
+        if (token !== getToken() || activeVerifyItem !== item) return;
         verifyAnswerInput.classList.remove('input-success', 'input-error');
         void verifyAnswerInput.offsetWidth; // Force reflow
         verifyAnswerInput.classList.add('input-error');
-        if (verifyErrorMsg) verifyErrorMsg.style.display = 'flex';
-
-        if (err.message && !err.message.includes('Incorrect')) {
-            showToast(err.message);
-        }
+        verifyErrorMsg.textContent = err.message;
+        verifyErrorMsg.hidden = false;
     } finally {
         submitVerifyBtn.disabled = false;
         submitVerifyBtn.textContent = 'Submit Claim Request';
     }
 }
 
-// ── Clipboard ────────────────────────────────────────────────
-function copyContactToClipboard() {
-    const contactText = verifyContactValue.textContent;
-    navigator.clipboard.writeText(contactText).then(() => {
-        const originalHTML = copyContactBtn.innerHTML;
-        copyContactBtn.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="20 6 9 17 4 12"></polyline>
-            </svg>
-        `;
-        copyContactBtn.style.color = 'var(--found-color)';
-        setTimeout(() => {
-            copyContactBtn.innerHTML = originalHTML;
-            copyContactBtn.style.color = '';
-        }, 1500);
-    }).catch(err => {
-        console.error('Failed to copy contact details: ', err);
-    });
-}
 
 // ── Panel ────────────────────────────────────────────────────
 function openPanel() {
@@ -1224,7 +1308,17 @@ function closePanel() {
 
 // ── Run ──────────────────────────────────────────────────────
 function initFrontendFeatures() {
-    // 4. Preferences - Handled in setupEventListeners()
+    document.querySelectorAll('.add-watchlist-btn').forEach(button => { button.style.display = 'none'; });
+
+    // 1. Main "Filters" button toggles the advanced (location/status) filter row.
+    const mainFilterBtn = document.querySelector('#main-view .filter-controls > .filter-btn');
+    if (mainFilterBtn) {
+        mainFilterBtn.addEventListener('click', () => {
+            const adv = document.querySelector('#main-view .advanced-filters');
+            if (adv) adv.style.display = adv.style.display === 'none' ? 'flex' : 'none';
+        });
+    }
+
 
 
     // 5. Watchlist Remove Button
@@ -1252,7 +1346,11 @@ function initFrontendFeatures() {
                             localStorage.setItem('cc_watchlist', JSON.stringify(watchlist));
                             showToast('Added to watchlist');
                             renderProfile();
+                        } else {
+                            showToast('Already in your watchlist');
                         }
+                    } else {
+                        showToast('That item is not in the current listings');
                     }
                 }
             }
@@ -1289,39 +1387,6 @@ function initFrontendFeatures() {
         });
     }
 
-    // 7. Notifications Claim / Schedule
-    document.addEventListener('click', (e) => {
-        if (e.target.textContent === 'Claim Item' && e.target.classList.contains('notif-action-btn')) {
-            // Find item ID from notification context
-            const notif = e.target.closest('.notification-card');
-            const p = notif.querySelector('p').textContent;
-            // Hacky match for name
-            const item = items.find(i => p.includes(i.name));
-            if (item) {
-                initiateVerification(item.id);
-            }
-        } else if (e.target.textContent === 'Schedule Pickup' && e.target.classList.contains('notif-action-btn')) {
-            showToast('Pickup scheduling coming soon!');
-        }
-    });
-
-    // 8. Notifications Tabs
-    const inboxTabs = document.querySelectorAll('.inbox-tab[data-tab]');
-    inboxTabs.forEach(tab => {
-        tab.addEventListener('click', (e) => {
-            e.preventDefault();
-            inboxTabs.forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-            const targetTab = tab.dataset.tab;
-            document.querySelectorAll('.notification-card').forEach(card => {
-                if (targetTab === 'all' || card.dataset.tab === targetTab) {
-                    card.style.display = 'flex';
-                } else {
-                    card.style.display = 'none';
-                }
-            });
-        });
-    });
 
     // 10. Sort Form Questions
     const reportTypeRadios = document.querySelectorAll('input[name="reportType"]');

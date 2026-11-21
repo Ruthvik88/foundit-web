@@ -8,6 +8,7 @@ CREATE TABLE users (
   name TEXT NOT NULL,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -25,7 +26,8 @@ CREATE TABLE items (
   secret_answer TEXT NOT NULL,
   image_url TEXT,
   emoji TEXT,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'claimed', 'expired')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'claimed', 'returned', 'expired')),
+  returned_at TIMESTAMPTZ,
   reported_by UUID REFERENCES users(id) ON DELETE SET NULL,
   expires_at TIMESTAMPTZ DEFAULT NOW() + INTERVAL '30 days',
   created_at TIMESTAMPTZ DEFAULT NOW()

@@ -93,7 +93,7 @@ router.post('/login', async (req, res) => {
 router.get('/me', requireAuth, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, name, email FROM users WHERE id = $1',
+      'SELECT id, name, email, is_admin FROM users WHERE id = $1',
       [req.user.id]
     );
 

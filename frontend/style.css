@@ -989,6 +989,19 @@ textarea {
     line-height: 1.5;
 }
 
+.dialog-action-box.dialog-suggestions {
+    grid-template-columns: 1fr;
+}
+
+.dialog-suggestions button {
+    text-align: left;
+    white-space: normal;
+}
+
+#inbox-view .notification-list {
+    margin: 0.75rem 0 2rem;
+}
+
 .dialog-action-btn {
     margin-top: 0;
     white-space: nowrap;

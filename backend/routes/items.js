@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const pool = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { uploadImage } = require('../services/cloudinary');
 const { sendClaimNotification } = require('../services/email');
 
@@ -20,11 +20,11 @@ const upload = multer({
   },
 });
 
-// Columns to SELECT (never includes secret_answer)
+// Public responses exclude reporter contact details and verification answers.
 const PUBLIC_COLUMNS = `
   id, type, title, description, category, location, date_reported,
-  contact_name, contact_info, verification_question, image_url, emoji,
-  status, reported_by, expires_at, created_at
+  verification_question, image_url, emoji,
+  status, reported_by, expires_at, returned_at, created_at
 `;
 
 // GET /api/items
@@ -41,6 +41,7 @@ router.get('/', async (req, res) => {
       baseQuery += ` AND status = $${paramIndex++}`;
       params.push(status);
     }
+    if (status === 'active') baseQuery += ' AND expires_at > NOW()';
 
     // Filter by type (lost / found)
     if (type && type !== 'all') {
@@ -74,7 +75,7 @@ router.get('/', async (req, res) => {
     const total = parseInt(countResult.rows[0].count, 10);
 
     // Then get the items with pagination
-    let itemsQuery = `SELECT ${PUBLIC_COLUMNS} ${baseQuery} ORDER BY created_at DESC LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
+    let itemsQuery = `SELECT ${PUBLIC_COLUMNS} ${baseQuery} ORDER BY created_at DESC, id DESC LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
     params.push(parseInt(limit, 10));
     params.push(parseInt(offset, 10));
 
@@ -89,6 +90,54 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error('GET /api/items error:', err);
     res.status(500).json({ error: 'Failed to fetch items' });
+  }
+});
+
+router.get('/stats', async (req, res) => {
+  try {
+    const { rows } = await pool.query(`
+      SELECT COUNT(*) FILTER (WHERE status = 'active' AND expires_at > NOW())::int AS active,
+             COUNT(*) FILTER (WHERE status = 'returned')::int AS returned
+      FROM items
+    `);
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('GET /api/items/stats error:', err);
+    res.status(500).json({ error: 'Failed to load item totals' });
+  }
+});
+
+router.get('/:id/suggestions', requireAuth, async (req, res) => {
+  try {
+    const { rows: [report] } = await pool.query(
+      "SELECT title, category, location FROM items WHERE id = $1 AND reported_by = $2 AND type = 'lost'",
+      [req.params.id, req.user.id]
+    );
+    if (!report) return res.status(404).json({ error: 'Lost report not found' });
+
+    const { rows } = await pool.query(`
+      WITH title_words AS (
+        SELECT DISTINCT word
+        FROM regexp_split_to_table(lower($1), '[^[:alnum:]]+') AS words(word)
+        WHERE length(word) >= 3
+      ), candidates AS (
+        SELECT ${PUBLIC_COLUMNS},
+          3 * (SELECT COUNT(*) FROM title_words
+               WHERE word = ANY(regexp_split_to_array(lower(items.title), '[^[:alnum:]]+')))
+          + CASE WHEN category = $2 AND category <> 'other' THEN 1 ELSE 0 END
+          + CASE WHEN lower(trim(location)) = lower(trim($3)) THEN 2 ELSE 0 END AS score
+        FROM items
+        WHERE type = 'found' AND status = 'active' AND expires_at > NOW()
+          AND created_at >= NOW() - INTERVAL '30 days'
+          AND reported_by IS DISTINCT FROM $4
+      )
+      SELECT ${PUBLIC_COLUMNS} FROM candidates WHERE score > 0
+      ORDER BY score DESC, created_at DESC, id DESC LIMIT 5
+    `, [report.title, report.category, report.location, req.user.id]);
+    res.json(rows);
+  } catch (err) {
+    console.error('GET item suggestions error:', err);
+    res.status(500).json({ error: 'Failed to load suggested matches' });
   }
 });
 
@@ -180,13 +229,12 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
   try {
     const { answer } = req.body;
 
-    if (!answer || !answer.trim()) {
+    if (typeof answer !== 'string' || !answer.trim()) {
       return res.status(400).json({ error: 'Answer is required' });
     }
 
-    // Fetch item WITH secret_answer for comparison
     const itemResult = await pool.query(
-      'SELECT * FROM items WHERE id = $1',
+      'SELECT id, title, status, reported_by, secret_answer, expires_at <= NOW() AS expired FROM items WHERE id = $1',
       [req.params.id]
     );
 
@@ -196,8 +244,13 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
 
     const item = itemResult.rows[0];
 
-    if (item.status !== 'active') {
+    if (item.status !== 'active' || item.expired) {
       return res.status(400).json({ error: 'This item has already been claimed or expired' });
+    }
+
+    // Users cannot claim items they reported themselves.
+    if (item.reported_by && item.reported_by === req.user.id) {
+      return res.status(403).json({ error: 'You cannot claim an item you reported yourself' });
     }
 
     // Case-insensitive answer comparison
@@ -208,44 +261,55 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Incorrect answer' });
     }
 
-    // Mark as claimed
-    await pool.query(
-      "UPDATE items SET status = 'claimed' WHERE id = $1",
-      [item.id]
-    );
-
-    // Insert match record
-    await pool.query(
-      'INSERT INTO matches (item_id, claimed_by) VALUES ($1, $2)',
+    // One statement commits both writes. A concurrent claim can no longer update the row.
+    const { rows: [claimed] } = await pool.query(
+      `WITH claimed_item AS (
+         UPDATE items SET status = 'claimed'
+         WHERE id = $1 AND status = 'active' AND expires_at > NOW()
+         RETURNING ${PUBLIC_COLUMNS}, contact_name, contact_info
+       ), saved_match AS (
+         INSERT INTO matches (item_id, claimed_by)
+         SELECT id, $2 FROM claimed_item RETURNING item_id
+       )
+       SELECT claimed_item.* FROM claimed_item JOIN saved_match ON id = item_id`,
       [item.id, req.user.id]
     );
+    if (!claimed) {
+      return res.status(409).json({ error: 'This item is no longer available to claim' });
+    }
 
-    // Send email notification (non-blocking)
-    sendClaimNotification(item.contact_info, item.title, req.user.name).catch((err) => {
+    sendClaimNotification(claimed.contact_info, claimed.title, req.user.name).catch((err) => {
       console.error('Email notification failed:', err);
     });
 
-    // Return updated item (without secret_answer)
-    const updatedItem = await pool.query(
-      `SELECT ${PUBLIC_COLUMNS} FROM items WHERE id = $1`,
-      [item.id]
-    );
-
-    res.json({ success: true, item: updatedItem.rows[0] });
+    res.set('Cache-Control', 'private, no-store').json({ success: true, item: claimed });
   } catch (err) {
     console.error('PATCH /api/items/:id/claim error:', err);
     res.status(500).json({ error: 'Failed to process claim' });
   }
 });
 
-// DELETE /api/items/:id
-router.delete('/:id', async (req, res) => {
+router.patch('/:id/return', requireAuth, async (req, res) => {
   try {
-    const adminKey = req.headers['x-admin-key'];
-    if (!adminKey || adminKey !== process.env.ADMIN_KEY) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid admin key' });
+    const { rows: [item] } = await pool.query(
+      `UPDATE items SET status = 'returned', returned_at = COALESCE(returned_at, NOW())
+       WHERE id = $1 AND reported_by = $2 AND status IN ('claimed', 'returned')
+       RETURNING ${PUBLIC_COLUMNS}`,
+      [req.params.id, req.user.id]
+    );
+    if (!item) {
+      return res.status(404).json({ error: 'Claimed report not found' });
     }
+    res.json({ success: true, item });
+  } catch (err) {
+    console.error('PATCH item return error:', err);
+    res.status(500).json({ error: 'Failed to confirm return' });
+  }
+});
 
+// DELETE /api/items/:id
+router.delete('/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
     const result = await pool.query('DELETE FROM items WHERE id = $1 RETURNING id', [req.params.id]);
     
     if (result.rowCount === 0) {
@@ -260,20 +324,16 @@ router.delete('/:id', async (req, res) => {
 });
 
 // PATCH /api/items/:id/expire
-router.patch('/:id/expire', async (req, res) => {
+router.patch('/:id/expire', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const adminKey = req.headers['x-admin-key'];
-    if (!adminKey || adminKey !== process.env.ADMIN_KEY) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid admin key' });
-    }
-
     const result = await pool.query(
-      "UPDATE items SET status = 'expired' WHERE id = $1 RETURNING *",
+      `UPDATE items SET status = 'expired' WHERE id = $1 AND status = 'active'
+       RETURNING ${PUBLIC_COLUMNS}`,
       [req.params.id]
     );
 
     if (result.rowCount === 0) {
-      return res.status(404).json({ error: 'Item not found' });
+      return res.status(404).json({ error: 'Active item not found' });
     }
 
     res.json({ success: true, item: result.rows[0] });
