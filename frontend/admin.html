@@ -26,6 +26,8 @@
         .login-card input { width: 100%; margin-bottom: 16px; }
         .search-input { width: min(100%, 300px); }
         #adminSearch { width: 100%; }
+        .admin-handoff-panel { margin-bottom: 1.5rem; }
+        .admin-handoff-panel > .activity-row-actions { align-items: baseline; justify-content: space-between; }
         @media (max-width: 760px) {
             .admin-header { align-items: stretch; flex-direction: column; gap: 12px; }
             .admin-table-container thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
@@ -62,6 +64,15 @@
     </div>
 
     <div class="admin-container" id="adminDashboard" hidden>
+        <section class="activity-panel admin-handoff-panel" aria-labelledby="adminHandoffTitle">
+            <div class="activity-row-actions">
+                <h2 id="adminHandoffTitle" tabindex="-1">Handoff review queue</h2>
+                <button type="button" class="board-secondary" id="refreshHandoffs">Refresh queue</button>
+            </div>
+            <p class="activity-status" id="handoffQueueStatus" role="status"></p>
+            <div class="activity-rows" id="handoffQueue"></div>
+            <button type="button" class="board-secondary" id="moreHandoffs" hidden>Load more handoffs</button>
+        </section>
         <div class="admin-header">
             <h2>Items Dashboard</h2>
             <div class="search-bar search-input">
@@ -103,8 +114,13 @@
         const logoutBtn = document.getElementById('logoutBtn');
         const adminTableBody = document.getElementById('adminTableBody');
         const adminSearch = document.getElementById('adminSearch');
+        const handoffQueue = document.getElementById('handoffQueue');
+        const handoffStatus = document.getElementById('handoffQueueStatus');
+        const moreHandoffs = document.getElementById('moreHandoffs');
 
         let allItems = [];
+        let queueOffset = 0;
+        let queueRequest = 0;
 
         async function checkAuth(token) {
             const response = await fetch(`${API_BASE}/api/auth/me`, {
@@ -118,6 +134,7 @@
             document.querySelector('header').inert = false;
             adminDashboard.hidden = false;
             fetchAdminItems();
+            loadHandoffs();
             adminSearch.focus();
         }
 
@@ -154,6 +171,10 @@
             document.getElementById('adminEmail').focus();
             allItems = [];
             adminTableBody.replaceChildren();
+            queueRequest++;
+            handoffQueue.replaceChildren();
+            handoffStatus.textContent = '';
+            moreHandoffs.hidden = true;
         }
 
         logoutBtn.addEventListener('click', () => {
@@ -203,6 +224,77 @@
                 adminTableBody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #f87171;">Failed to load items</td></tr>';
             }
         }
+
+        async function handoffRequest(path, method, token) {
+            const response = await fetch(`${API_BASE}/api/matches/${path}`, {
+                method, headers: { Authorization: `Bearer ${token}` },
+            });
+            if (token !== sessionStorage.getItem(ADMIN_SESSION)) return null;
+            if (response.status === 401 || response.status === 403) {
+                endSession();
+                loginError.textContent = 'Sign in with an admin account to continue.';
+                loginError.hidden = false;
+                return null;
+            }
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Could not update the handoff queue.');
+            return data;
+        }
+
+        async function loadHandoffs(append = false) {
+            const request = ++queueRequest;
+            const offset = append ? queueOffset : 0;
+            moreHandoffs.disabled = true;
+            handoffStatus.textContent = 'Loading handoffs…';
+            try {
+                const data = await handoffRequest('queue?offset=' + offset, 'GET', sessionStorage.getItem(ADMIN_SESSION));
+                if (!data || request !== queueRequest) return;
+                const rows = data.responses.map(response => {
+                    const approved = response.state === 'approved';
+                    const kind = response.kind === 'sighting' || response.type === 'lost' ? 'Finder response' : 'Ownership claim';
+                    return `<article class="activity-row activity-claim">
+                        <div class="activity-row-details">
+                            <p>${kind} · ${approved ? 'Handoff approved' : 'Awaiting reporter review'}</p>
+                            <h3><a href="/items/${encodeURIComponent(response.item_id)}">${escapeHtml(response.title)}</a></h3>
+                        </div>
+                        <button class="action-btn" type="button" data-dismiss-handoff="${escapeHtml(response.match_id)}"
+                            ${approved ? 'data-approved' : ''} aria-label="Dismiss response for ${escapeHtml(response.title)}">Dismiss response</button>
+                    </article>`;
+                }).join('');
+                if (!append) handoffQueue.replaceChildren();
+                handoffQueue.insertAdjacentHTML('beforeend', rows);
+                queueOffset = offset + data.responses.length;
+                handoffStatus.textContent = queueOffset ? '' : 'No open responses or handoffs.';
+                moreHandoffs.hidden = !data.hasMore;
+            } catch (err) {
+                if (request === queueRequest) handoffStatus.textContent = err.message;
+            } finally {
+                if (request === queueRequest) moreHandoffs.disabled = false;
+            }
+        }
+
+        document.getElementById('refreshHandoffs').addEventListener('click', () => loadHandoffs());
+        moreHandoffs.addEventListener('click', () => loadHandoffs(true));
+        handoffQueue.addEventListener('click', async event => {
+            const button = event.target.closest('[data-dismiss-handoff]');
+            if (!button) return;
+            const approved = button.hasAttribute('data-approved');
+            if (!confirm(approved ? 'Cancel this handoff and reopen the listing?' : 'Dismiss this response?')) return;
+            button.disabled = true;
+            const token = sessionStorage.getItem(ADMIN_SESSION);
+            try {
+                const result = await handoffRequest(encodeURIComponent(button.dataset.dismissHandoff) + '/dismiss', 'PATCH', token);
+                if (!result) return;
+                await Promise.all([loadHandoffs(), fetchAdminItems()]);
+                if (token !== sessionStorage.getItem(ADMIN_SESSION)) return;
+                handoffStatus.textContent = approved ? 'Handoff dismissed. The listing is open again.' : 'Response dismissed.';
+                if (document.activeElement === document.body) document.getElementById('adminHandoffTitle').focus();
+            } catch (err) {
+                handoffStatus.textContent = err.message;
+            } finally {
+                button.disabled = false;
+            }
+        });
 
         function renderTable(filterQuery = '') {
             const query = filterQuery.toLowerCase();
@@ -254,6 +346,7 @@
                 if (await moderate(id, 'delete')) {
                     allItems = allItems.filter(i => i.id !== id);
                     renderTable(adminSearch.value);
+                    loadHandoffs();
                 }
             } catch (err) {
                 alert(err.message);
@@ -267,6 +360,7 @@
                     const item = allItems.find(i => i.id === id);
                     if (item) item.status = 'expired';
                     renderTable(adminSearch.value);
+                    loadHandoffs();
                 }
             } catch (err) {
                 alert(err.message);

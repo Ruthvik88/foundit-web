@@ -6,7 +6,7 @@
 const API_BASE = 'https://foundit-web.onrender.com';
 
 import { boardPath, defaultFilters, isPlainLinkClick, listingPath, readBoardFilters, readRoute } from './board-navigation.js';
-import { canManageReport, categoryLabels, escapeHtml, formatItemDate, reportStatus, renderBoardCard, renderClaims, renderOwnedReport } from './report-ui.js';
+import { canManageReport, categoryLabels, escapeHtml, formatItemDate, reportStatus, reportStatusLabel, renderBoardCard, renderClaims, renderOwnedReport } from './report-ui.js';
 
 // ── State ────────────────────────────────────────────────────
 let items = [];
@@ -69,28 +69,11 @@ const closeDialogBtn = document.getElementById('closeDialogBtn');
 const statActive = document.getElementById('stat-active');
 const statReturned = document.getElementById('stat-returned');
 
-// Verification View
 const verifyBackBtn = document.getElementById('verifyBackBtn');
-const verifyItemMedia = document.getElementById('verifyItemMedia');
-const verifyItemType = document.getElementById('verifyItemType');
-const verifyItemName = document.getElementById('verifyItemName');
-const verifyItemDesc = document.getElementById('verifyItemDesc');
-const verifyItemCategory = document.getElementById('verifyItemCategory');
-const verifyItemDate = document.getElementById('verifyItemDate');
-const verifyItemLocation = document.getElementById('verifyItemLocation');
-
-const verifyQuestionLabel = document.getElementById('verifyQuestionLabel');
-const verifyQuestionText = document.getElementById('verifyQuestionText');
+const responseForm = document.getElementById('responseForm');
 const verifyAnswerInput = document.getElementById('verifyAnswerInput');
 const verifyErrorMsg = document.getElementById('verifyErrorMsg');
 const submitVerifyBtn = document.getElementById('submitVerifyBtn');
-const verifySummaryIcon = document.querySelector('.summary-icon');
-const verifyBadge = document.querySelector('.verify-badge');
-const cancelVerifyBtn = document.querySelector('.verify-actions .cancel-btn');
-
-// Success View
-const successContactValue = document.getElementById('successContactValue');
-const emailContactBtn = document.getElementById('emailContactBtn');
 const successDoneBtn = document.getElementById('successDoneBtn');
 
 // Auth elements
@@ -129,12 +112,12 @@ function getDialogAction(item) {
     if (item.type === 'lost') {
         return {
             label: 'I found this item',
-            note: "Answer the reporter’s question to get their contact details."
+            note: 'Tell the reporter what you found so they can review your response.'
         };
     }
     return {
         label: 'This item is mine',
-        note: "Answer the reporter’s question to get their contact details."
+        note: 'Answer the verification question and send your claim for review.'
     };
 }
 
@@ -518,19 +501,6 @@ async function saveItem(formData, id) {
     return readResponse(res, 'Could not save the report. Try again.');
 }
 
-async function claimItem(itemId, answer) {
-    const res = await fetch(`${API_BASE}/api/items/${itemId}/claim`, {
-        method: 'PATCH',
-        headers: {
-            'Content-Type': 'application/json',
-            ...authHeaders(),
-        },
-        body: JSON.stringify({ answer }),
-    });
-
-    return readResponse(res, 'Could not submit the claim. Try again.');
-}
-
 async function readApi(path, method = 'GET', body) {
     const response = await fetch(`${API_BASE}/api/${path}`, {
         method,
@@ -550,25 +520,25 @@ async function loadClaimActivity(showLoading = false) {
         [incoming, outgoing].forEach(list => list.replaceChildren());
         return;
     }
-    if (showLoading) [incoming, outgoing].forEach(list => { list.textContent = 'Loading claims…'; });
+    if (showLoading) [incoming, outgoing].forEach(list => { list.textContent = 'Loading responses…'; });
 
     await Promise.all([
         readApi('matches/incoming').then(claims => {
             if (request !== activityRequest) return;
             renderClaims(incoming, claims, true);
-            const pending = new Set(claims.filter(claim => claim.status === 'claimed').map(claim => claim.id)).size;
+            const pending = claims.filter(claim => claim.match_state === 'pending' && claim.available).length;
             badge.textContent = pending;
             badge.hidden = pending === 0;
         }).catch(() => {
             if (request !== activityRequest) return;
             badge.hidden = true;
-            incoming.innerHTML = 'Could not load claims on your reports. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
+            incoming.innerHTML = 'Could not load responses to your reports. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
         }),
         readApi('matches/my').then(claims => {
             if (request === activityRequest) renderClaims(outgoing, claims, false);
         }).catch(() => {
             if (request === activityRequest) {
-                outgoing.innerHTML = 'Could not load the items you claimed. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
+                outgoing.innerHTML = 'Could not load the responses you sent. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
             }
         }),
     ]);
@@ -693,22 +663,50 @@ async function manageReport(button) {
     }
 }
 
-async function confirmReturn(button) {
-    if (!requireAuthAction('confirm this return')) return;
-    if (!window.confirm('Has this item been handed back to its owner?')) return;
-    button.disabled = true;
+const responseActions = {
+    approve: ['Approve this response and share your contact details for the handoff?', 'Handoff approved.'],
+    decline: ['Decline this response?', 'Response declined.'],
+    withdraw: ['Withdraw this response?', 'Response withdrawn.'],
+    return: ['Has this item been handed back to its owner?', 'Item marked as returned.'],
+};
+
+async function updateHandoff(button) {
+    if (!requireAuthAction('update this response')) return;
+    const action = button.dataset.responseAction;
+    const itemId = button.dataset.responseItem;
+    const responseId = button.dataset.responseId;
+    const [prompt, message] = responseActions[action];
+    const reopen = button.hasAttribute('data-reopen');
+    const question = reopen ? 'Cancel this handoff and reopen the report?' : prompt;
+    if (!window.confirm(question)) return;
+
+    const card = button.closest('[data-response-card]');
+    const heading = card?.closest('#incomingClaims') ? 'incomingTitle' : 'outgoingTitle';
+    const controls = card ? [...card.querySelectorAll('button:not(:disabled)')] : [button];
+    controls.forEach(control => { control.disabled = true; });
+    const token = getToken();
     try {
-        const item = await readApi(`items/${button.dataset.returnItem}/return`, 'PATCH');
-        refreshOwnedReport(item);
-        if (itemDialog.contains(button)) closeItemDialog();
-        showToast('Item marked as returned.');
-        loadClaimActivity();
-        fetchItems();
-        updateStats();
+        const path = action === 'return' ? 'items/' + itemId + '/return' : 'matches/' + responseId + '/' + action;
+        const result = await readApi(path, 'PATCH', action === 'return' ? { match_id: responseId } : undefined);
+        if (token !== getToken()) return;
+        showToast(reopen ? 'Handoff canceled. The report is open again.' : message);
+        if (result.item) refreshOwnedReport(result.item);
+        else if (action === 'approve' || reopen) loadOwnedReports();
+        await loadClaimActivity();
+        if (token !== getToken()) return;
+        if (card && currentView === 'activity' && document.activeElement === document.body) {
+            const updated = document.querySelector('[data-response-card="' + CSS.escape(card.dataset.responseCard) + '"] h3 a');
+            (updated || document.getElementById(heading)).focus();
+        }
+        if (action === 'approve' || action === 'return' || reopen) {
+            fetchItems();
+            updateStats();
+        }
     } catch (err) {
-        showToast(err.message);
+        if (token !== getToken()) return;
+        if (!recoverSignIn(err, () => navigateTo('activity'))) showToast(err.message);
     } finally {
-        button.disabled = false;
+        controls.forEach(control => { control.disabled = false; });
     }
 }
 
@@ -788,8 +786,8 @@ function setupEventListeners() {
             openListing(listing.dataset.listingId);
             return;
         }
-        const returnButton = event.target.closest('[data-return-item]');
-        if (returnButton) confirmReturn(returnButton);
+        const responseButton = event.target.closest('[data-response-action]');
+        if (responseButton) updateHandoff(responseButton);
         const reportButton = event.target.closest('[data-report-action]');
         if (reportButton) manageReport(reportButton);
         if (event.target.closest('[data-open-report]')) openPanel();
@@ -840,15 +838,8 @@ function setupEventListeners() {
         if (event.target.closest('[data-retry-listing]')) loadListing(activeDialogItemId);
     });
 
-    // Verification View
     verifyBackBtn.addEventListener('click', () => renderLocation());
-    submitVerifyBtn.addEventListener('click', submitVerification);
-    if (cancelVerifyBtn) cancelVerifyBtn.addEventListener('click', () => renderLocation());
-    verifyAnswerInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') submitVerification();
-    });
-
-    // Success View
+    responseForm.addEventListener('submit', submitVerification);
     successDoneBtn.addEventListener('click', () => {
         navigateTo('activity');
         activeVerifyItem = null;
@@ -890,7 +881,8 @@ function setupEventListeners() {
                 description: 'itemDesc', contact_info: 'contactInfo', verification_question: 'verificationQuestion',
                 secret_answer: 'verificationAnswer',
             })) {
-                formData.append(key, document.getElementById(id).value);
+                const field = document.getElementById(id);
+                if (!field.disabled) formData.append(key, field.value);
             }
             if (removeExistingPhoto) formData.append('remove_image', 'true');
             if (selectedImageFile) formData.append('image', selectedImageFile);
@@ -975,7 +967,7 @@ function setupEventListeners() {
             closeEmailDialog();
             renderProfile();
             document.getElementById('editProfileBtn').focus();
-            showToast('Email verified for claim notifications');
+            showToast('Email verified for response notifications');
         } catch (err) {
             emailVerificationError.textContent = err.message;
             emailVerificationError.hidden = false;
@@ -1100,6 +1092,7 @@ function renderListing(item) {
     document.title = `${item.name} · FoundIt`;
     const ownReport = currentUser && currentUser.id === item.reportedBy;
     const available = item.status === 'active';
+    const canRespond = available && !ownReport && item.reportedBy;
     const showSuggestions = ownReport && item.type === 'lost' && available;
     const action = getDialogAction(item);
     const dateStr = formatItemDate(item.date, {
@@ -1136,7 +1129,7 @@ function renderListing(item) {
             </div>
             <div>
                 <span>Status</span>
-                <strong class="status-label">${escapeHtml(item.status)}</strong>
+                <strong class="status-label">${escapeHtml(reportStatusLabel(item.status))}</strong>
             </div>
         </div>
         <div class="listing-share">
@@ -1144,16 +1137,16 @@ function renderListing(item) {
             <span id="listingShareStatus" role="status"></span>
             <input id="listingShareUrl" type="url" aria-label="Listing link" readonly hidden>
         </div>
-        ${available && !ownReport ? `<div class="dialog-action-box">
+        ${canRespond ? `<div class="dialog-action-box">
             <p>${action.note}</p>
             <button type="button" class="submit-btn dialog-action-btn" data-dialog-action="claim">
                 ${action.label}
             </button>
         </div>` : ''}
+        ${available && !item.reportedBy ? '<p class="activity-status">This report has no reporter available to review responses.</p>' : ''}
         ${ownReport && item.status === 'claimed' ? `<div class="dialog-action-box">
             <p>Confirm the return after the handoff.</p>
-            <button type="button" class="submit-btn dialog-action-btn"
-                data-return-item="${escapeHtml(item.id)}">Mark as returned</button>
+            <a href="/activity" data-nav="activity" class="board-primary">Manage handoff</a>
         </div>` : ''}
         ${showSuggestions ? `<section class="dialog-action-box dialog-suggestions">
             <h3>Suggested matches</h3>
@@ -1177,7 +1170,16 @@ async function loadSuggestions(itemId, list) {
             link.className = 'board-secondary';
             link.href = listingPath(suggestion.id);
             link.dataset.listingId = suggestion.id;
-            link.textContent = `${suggestion.title} · ${suggestion.location}`;
+            const title = document.createElement('strong');
+            title.textContent = suggestion.title;
+            const context = document.createElement('span');
+            context.textContent = `${suggestion.location} · ${formatItemDate(suggestion.date_reported)}`;
+            link.append(title, context);
+            if (suggestion.match_reasons?.length) {
+                const reasons = document.createElement('small');
+                reasons.textContent = suggestion.match_reasons.join(' · ');
+                link.append(reasons);
+            }
             return link;
         }));
     } catch (_) {
@@ -1350,119 +1352,72 @@ function showView(viewName) {
         else link.removeAttribute('aria-current');
     }
     if (viewName === 'profile') renderProfile();
-    if (viewName === 'verification') {
-        verifyAnswerInput.value = '';
-        verifyAnswerInput.classList.remove('input-error', 'input-success');
-        verifyErrorMsg.hidden = true;
+    if (viewName === 'success') document.getElementById('guestResponseHint').hidden = !currentUser?.is_guest;
+    if (viewName === 'verification' || viewName === 'success') {
         window.scrollTo({ top: 0, behavior: 'instant' });
-        verifyAnswerInput.focus();
+        views[viewName].querySelector('h1').focus({ preventScroll: true });
     }
-    if (viewName === 'success') {
-        window.scrollTo({ top: 0, behavior: 'instant' });
-        successDoneBtn.focus({ preventScroll: true });
-    }
-}
-
-// ── Verification Flow ────────────────────────────────────────
-function populateVerification(item) {
-    const verifyMedia = item.image
-        ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}">`
-        : `<div class="verify-item-icon">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
-    if (verifyItemMedia) verifyItemMedia.innerHTML = verifyMedia;
-    if (verifySummaryIcon) verifySummaryIcon.innerHTML = verifyMedia;
-
-    if (verifyItemType) {
-        verifyItemType.className = `item-status ${item.type}`;
-        verifyItemType.textContent = `${item.type} item`;
-    }
-    if (verifyBadge) {
-        verifyBadge.className = `verify-badge ${item.type}`;
-        verifyBadge.textContent = `${item.type} item`;
-    }
-
-    verifyItemName.textContent = item.name;
-    if (verifyItemDesc) verifyItemDesc.textContent = item.description;
-
-    if (verifyItemCategory) verifyItemCategory.textContent = item.category;
-    if (verifyItemDate) {
-        verifyItemDate.textContent = formatItemDate(item.date, {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric'
-        });
-    }
-    verifyItemLocation.textContent = item.location;
-
-    const question = item.question || 'What color or distinguishing feature does this item have?';
-    if (verifyQuestionLabel) verifyQuestionLabel.textContent = question;
-    if (verifyQuestionText) verifyQuestionText.textContent = question;
 }
 
 function initiateVerification(item) {
     if (!item) return;
-    if (!requireAuthAction('claim this item', () => initiateVerification(item))) return;
+    const isClaim = item.type === 'found';
+    if (!requireAuthAction(isClaim ? 'claim this item' : 'respond to this report', () => initiateVerification(item))) return;
 
     activeVerifyItem = item;
-    populateVerification(item);
+    responseForm.reset();
+    document.getElementById('responseTitle').textContent = isClaim ? 'Claim this item' : 'Respond to a lost report';
+    document.getElementById('verifyItemName').textContent = item.name;
+    document.getElementById('verifyItemLocation').textContent = item.location;
+    document.getElementById('verifyQuestionText').textContent = item.question || 'Describe a distinguishing feature of the item.';
+    document.getElementById('claimFields').hidden = !isClaim;
+    verifyAnswerInput.disabled = !isClaim;
+    verifyAnswerInput.required = isClaim;
+    const finderFields = document.getElementById('finderFields');
+    finderFields.hidden = isClaim;
+    finderFields.disabled = isClaim;
+    document.getElementById('responseContact').required = !isClaim;
+    document.getElementById('responseContactLabel').textContent = isClaim
+        ? 'Contact for the handoff (optional)' : 'How can the reporter reach you?';
+    verifyErrorMsg.hidden = true;
+    submitVerifyBtn.textContent = isClaim ? 'Send claim for review' : 'Send finder response';
 
     hideItemDialog();
     showView('verification');
 }
 
-async function submitVerification() {
+async function submitVerification(event) {
+    event?.preventDefault();
     const item = activeVerifyItem;
-    if (!item || submitVerifyBtn.disabled || !requireAuthAction('verify this claim', submitVerification)) return;
-
-    const userAnswer = verifyAnswerInput.value.trim();
-    if (!userAnswer) {
-        verifyAnswerInput.classList.add('input-error');
-        verifyErrorMsg.textContent = 'Enter your answer to continue.';
-        verifyErrorMsg.hidden = false;
-        return;
-    }
-
-    // Disable button during API call
+    if (!item || submitVerifyBtn.disabled || !requireAuthAction('send this response', submitVerification)) return;
+    const isClaim = item.type === 'found';
+    const contact = document.getElementById('responseContact').value.trim();
+    const body = isClaim ? { answer: verifyAnswerInput.value.trim(), contact }
+        : { note: document.getElementById('finderNote').value.trim(), contact };
+    const label = submitVerifyBtn.textContent;
     submitVerifyBtn.disabled = true;
-    submitVerifyBtn.textContent = 'Verifying...';
+    submitVerifyBtn.textContent = 'Sending…';
+    verifyErrorMsg.hidden = true;
     const token = getToken();
 
     try {
-        const data = await claimItem(item.id, userAnswer);
+        await readApi('items/' + encodeURIComponent(item.id) + (isClaim ? '/claim' : '/respond'), 'PATCH', body);
         if (token !== getToken()) return;
-        fetchItems();
-        updateStats();
         loadClaimActivity();
-        if (!verificationView.classList.contains('active-view') || activeVerifyItem !== item) return;
-
-        verifyAnswerInput.classList.remove('input-error');
-        verifyAnswerInput.classList.add('input-success');
-        verifyErrorMsg.hidden = true;
-
-        // Show success screen
-        const contact = data.item.contact_info || '';
-        const isEmail = /^[^\s@?,;&]+@[^\s@?,;&]+\.[^\s@?,;&]+$/.test(contact);
-        successContactValue.textContent = contact;
-        emailContactBtn.hidden = !isEmail;
-        emailContactBtn.style.display = isEmail ? '' : 'none';
-        if (isEmail) {
-            emailContactBtn.href = `mailto:${encodeURIComponent(contact).replace('%40', '@')}?subject=${encodeURIComponent(`FoundIt claim: ${item.name}`)}`;
-        } else {
-            emailContactBtn.removeAttribute('href');
-        }
+        if (currentView !== 'verification' || activeVerifyItem !== item) return;
+        responseForm.reset();
         showView('success');
     } catch (err) {
-        if (token !== getToken() || activeVerifyItem !== item) return;
+        if (token !== getToken() || activeVerifyItem !== item || currentView !== 'verification') return;
         if (recoverSignIn(err, submitVerification)) return;
-        verifyAnswerInput.classList.remove('input-success', 'input-error');
-        void verifyAnswerInput.offsetWidth; // Force reflow
-        verifyAnswerInput.classList.add('input-error');
         verifyErrorMsg.textContent = err.message;
         verifyErrorMsg.hidden = false;
     } finally {
         submitVerifyBtn.disabled = false;
-        submitVerifyBtn.textContent = 'Submit Claim Request';
+        submitVerifyBtn.textContent = label;
     }
 }
+
 
 
 // ── Panel ────────────────────────────────────────────────────
@@ -1470,6 +1425,13 @@ function updateReportLabels() {
     const isLost = !document.getElementById('typeFound').checked;
     document.getElementById('itemLocationLabel').textContent = isLost ? 'Where did you lose it?' : 'Where did you find it?';
     document.getElementById('itemDateLabel').textContent = isLost ? 'Date lost' : 'Date found';
+    document.getElementById('verificationGroup').hidden = isLost;
+    const question = document.getElementById('verificationQuestion');
+    const answer = document.getElementById('verificationAnswer');
+    question.disabled = isLost;
+    question.required = !isLost;
+    answer.disabled = isLost;
+    answer.required = !isLost && !editingReport;
 }
 
 function configureReportForm(item = null) {
@@ -1487,7 +1449,6 @@ function configureReportForm(item = null) {
     reportForm.querySelector('.submit-btn').textContent = item ? 'Save changes' : 'Submit report';
     document.getElementById('editAnswerHint').hidden = !item;
     const answer = document.getElementById('verificationAnswer');
-    answer.required = !item;
     if (item) answer.setAttribute('aria-describedby', 'editAnswerHint');
     else answer.removeAttribute('aria-describedby');
 

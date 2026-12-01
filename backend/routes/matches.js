@@ -1,61 +1,86 @@
 const express = require('express');
 const pool = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { reviewResponse } = require('../services/handoffs');
 
 const router = express.Router();
+const MATCH_COLUMNS = `
+  m.id AS match_id, m.item_id, m.claimed_at, m.reviewed_at, m.kind, m.note, m.moderation_note,
+  CASE WHEN m.state = 'approved' AND i.status = 'returned' THEN 'returned' ELSE m.state END AS match_state,
+  i.id, i.type, i.title, i.status, i.returned_at,
+  COALESCE(i.status = 'active' AND i.expires_at > NOW(), FALSE) AS available
+`;
+const HANDOFF_OPEN = "m.state = 'approved' AND i.status = 'claimed'";
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-// GET /api/matches/my — items claimed by the current user
-router.get('/my', requireAuth, async (req, res) => {
+router.get('/my', requireAuth, async (req, res, next) => {
   try {
-    const result = await pool.query(
-      `SELECT
-        m.id AS match_id,
-        m.claimed_at,
-        i.id, i.type, i.title, i.description, i.category, i.location,
-        i.date_reported, i.contact_name, i.contact_info,
-        i.verification_question, i.image_url, i.emoji, i.status,
-        i.created_at, i.returned_at
-      FROM matches m
-      JOIN items i ON m.item_id = i.id
-      WHERE m.claimed_by = $1
-      ORDER BY m.claimed_at DESC`,
-      [req.user.id]
+    const { rows } = await pool.query(
+      `SELECT ${MATCH_COLUMNS},
+         CASE WHEN ${HANDOFF_OPEN} THEN i.contact_name END AS contact_name,
+         CASE WHEN ${HANDOFF_OPEN} THEN i.contact_info END AS contact_info
+       FROM item_responses m JOIN items i ON i.id = m.item_id
+       WHERE m.claimed_by = $1 ORDER BY m.claimed_at DESC, m.id DESC`,
+      [req.user.id],
     );
-
-    res.set('Cache-Control', 'private, no-store').json(result.rows);
+    res.json(rows);
   } catch (err) {
-    console.error('GET /api/matches/my error:', err.code || err.name);
-    res.status(500).json({ error: 'Failed to fetch your claims' });
+    next(err);
   }
 });
 
-// GET /api/matches/incoming — claims on items reported by the current user.
-// Only the reporter sees these; other users get an empty list.
-router.get('/incoming', requireAuth, async (req, res) => {
+router.get('/incoming', requireAuth, async (req, res, next) => {
   try {
-    const result = await pool.query(
-      `SELECT
-        m.id AS match_id,
-        m.claimed_at,
-        m.item_id,
-        i.id, i.type, i.title, i.description, i.category, i.location,
-        i.date_reported,
-        i.verification_question, i.image_url, i.emoji, i.status,
-        i.created_at, i.returned_at,
-        u.id AS claimed_by_id, u.name AS claimed_by_name,
-        CASE WHEN u.email_verified_at IS NOT NULL THEN u.email END AS claimed_by_email
-      FROM matches m
-      JOIN items i ON m.item_id = i.id
-      LEFT JOIN users u ON m.claimed_by = u.id
-      WHERE i.reported_by = $1
-      ORDER BY m.claimed_at DESC`,
-      [req.user.id]
+    const { rows } = await pool.query(
+      `SELECT ${MATCH_COLUMNS}, u.name AS claimed_by_name,
+         CASE WHEN ${HANDOFF_OPEN}
+           THEN COALESCE(m.response_contact, CASE WHEN m.kind = 'legacy' AND u.email_verified_at IS NOT NULL THEN u.email END)
+         END AS responder_contact,
+         COALESCE(m.kind <> 'claim' OR m.proof_version = i.proof_version, FALSE) AS proof_current
+       FROM item_responses m JOIN items i ON i.id = m.item_id
+       LEFT JOIN users u ON u.id = m.claimed_by
+       WHERE i.reported_by = $1 ORDER BY m.claimed_at DESC, m.id DESC`,
+      [req.user.id],
     );
-
-    res.set('Cache-Control', 'private, no-store').json(result.rows);
+    res.json(rows);
   } catch (err) {
-    console.error('GET /api/matches/incoming error:', err.code || err.name);
-    res.status(500).json({ error: 'Failed to fetch incoming claims' });
+    next(err);
+  }
+});
+
+router.get('/queue', requireAuth, requireAdmin, async (req, res, next) => {
+  const { offset = '0' } = req.query;
+  if (typeof offset !== 'string' || !/^\d{1,6}$/.test(offset)) {
+    return res.status(400).json({ error: 'Check pagination values.' });
+  }
+  try {
+    const { rows } = await pool.query(
+      `SELECT m.id AS match_id, m.item_id, m.claimed_at, m.kind, m.state, i.title, i.type
+       FROM item_responses m JOIN items i ON i.id = m.item_id
+       WHERE m.state IN ('pending', 'approved')
+         AND (i.status = 'claimed' OR (i.status = 'active' AND i.expires_at > NOW()))
+       ORDER BY m.claimed_at DESC, m.id DESC LIMIT 31 OFFSET $1`,
+      [Number(offset)],
+    );
+    res.json({ responses: rows.slice(0, 30), hasMore: rows.length > 30 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/:action', requireAuth, async (req, res, next) => {
+  const { id, action } = req.params;
+  if (!UUID.test(id) || !['approve', 'decline', 'withdraw', 'dismiss'].includes(action)) {
+    return res.status(404).json({ error: 'Response not found.' });
+  }
+  if (action === 'dismiss' && !req.user.is_admin) {
+    return res.status(403).json({ error: 'Admin access required.' });
+  }
+  try {
+    const result = await reviewResponse(id, req.user, action);
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    next(err);
   }
 });
 

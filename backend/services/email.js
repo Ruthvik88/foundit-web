@@ -35,9 +35,10 @@ function sendVerificationCode(email, code) {
     `Your FoundIt verification code is:\n\n${code}\n\nIt expires in 15 minutes. If you did not request it, you can ignore this email.`);
 }
 
-function sendClaimNotification(email, title, claimerName) {
-  return sendEmail(email, 'A FoundIt report has a verified claim',
-    `${claimerName} verified their claim on “${title}”. Open FoundIt and go to Claim Activity to arrange the handoff.`);
+function sendClaimNotification(email, title, kind) {
+  const request = kind === 'claim' ? 'ownership claim' : 'finder response';
+  return sendEmail(email, `New ${request} on FoundIt`,
+    `You have a new ${request} on “${title}”. Open FoundIt and go to My Activity to review it.`);
 }
 
 module.exports = { initEmailTransporter, sendVerificationCode, sendClaimNotification };

@@ -18,6 +18,10 @@ export function reportStatus(item) {
     return Date.parse(item.expires_at) > Date.now() ? 'active' : 'expired';
 }
 
+export function reportStatusLabel(status) {
+    return status === 'claimed' ? 'In handoff' : status;
+}
+
 export const categoryLabels = {
     electronics: 'Electronics',
     clothing: 'Clothing',
@@ -46,7 +50,7 @@ export function renderBoardCard(item, fallbackIcon) {
             <div class="report-card-body">
                 <div class="report-card-badges">
                     ${reportBadge(item.type)}
-                    <span class="report-state">${escapeHtml(item.status)}</span>
+                    <span class="report-state">${escapeHtml(reportStatusLabel(item.status))}</span>
                 </div>
                 <h3>${escapeHtml(item.name)}</h3>
                 <p class="report-card-location">${escapeHtml(item.location)}</p>
@@ -64,7 +68,7 @@ export function renderOwnedReport(item) {
     return `
         <article class="activity-row report-management-row">
             <div class="activity-row-details">
-                <div class="report-card-badges">${reportBadge(item.type)}<span class="report-state">${escapeHtml(status)}</span></div>
+                <div class="report-card-badges">${reportBadge(item.type)}<span class="report-state">${escapeHtml(reportStatusLabel(status))}</span></div>
                 <h3><a href="${listingPath(item.id)}" data-listing-id="${id}">${escapeHtml(item.title)}</a></h3>
                 <p>${escapeHtml(item.location)} · ${formatItemDate(item.date_reported)}</p>
                 ${timing ? `<p class="activity-status">${timing}</p>` : ''}
@@ -79,28 +83,55 @@ export function renderOwnedReport(item) {
         </article>`;
 }
 
+function handoffContact(contact) {
+    const text = escapeHtml(contact);
+    if (!/^[^\s@?,;&]+@[^\s@?,;&]+\.[^\s@?,;&]+$/.test(contact)) return text;
+    const address = encodeURIComponent(contact).replace('%40', '@');
+    return `<a href="mailto:${escapeHtml(address)}">${text}</a>`;
+}
+
 export function renderClaims(list, claims, incoming) {
     if (!claims.length) {
-        list.textContent = incoming ? 'No claims on your reports yet.' : 'You haven’t claimed any items yet.';
+        list.textContent = incoming ? 'No responses to your reports yet.' : 'You haven’t sent any responses yet.';
         return;
     }
+    const labels = {
+        pending: 'Awaiting review', approved: 'Handoff approved', returned: 'Returned',
+        rejected: 'Declined', withdrawn: 'Withdrawn',
+    };
     list.innerHTML = claims.map(claim => {
-        const pending = claim.status === 'claimed';
-        const contact = incoming ? claim.claimed_by_email : claim.contact_info;
-        const status = pending ? 'Ready for handoff' : claim.status === 'returned' ? 'Returned' : 'Closed';
-        const name = incoming ? claim.claimed_by_name : claim.contact_name;
-        const note = incoming && !contact
-            ? 'The claimant can reach you using the contact details on your report.'
-            : `Arrange the handoff${name ? ` with ${escapeHtml(name)}` : ''}.`;
+        const state = claim.match_state;
+        const contact = incoming ? claim.responder_contact : claim.contact_info;
+        const approved = state === 'approved';
+        const pending = state === 'pending';
+        const canApprove = pending && incoming && claim.available && claim.proof_current;
+        const matchId = escapeHtml(claim.match_id);
+        const itemId = escapeHtml(claim.id);
+        const kind = claim.kind === 'sighting' || claim.type === 'lost' ? 'Finder response' : 'Ownership claim';
+        const action = (name, label, reopen = false) => `<button class="board-secondary" type="button"
+            data-response-action="${name}" data-response-id="${matchId}" data-response-item="${itemId}"
+            ${reopen ? 'data-reopen' : ''} aria-label="${label} for ${escapeHtml(claim.title)}">${label}</button>`;
         return `
-            <article class="activity-row activity-claim">
+            <article class="activity-row activity-claim" data-response-card="${matchId}">
                 <div class="activity-row-details">
-                    <span class="report-state">${status}</span>
-                    <h3><a href="${listingPath(claim.id)}" data-listing-id="${escapeHtml(claim.id)}">${escapeHtml(claim.title)}</a></h3>
-                    ${pending ? `<p>${note}</p>` : ''}
-                    ${pending && contact ? `<p>Contact: ${escapeHtml(contact)}</p>` : ''}
+                    <div class="report-card-badges"><span class="report-state">${labels[state] || 'Unavailable'}</span><span>${kind}</span></div>
+                    <h3><a href="${listingPath(claim.id)}" data-listing-id="${itemId}">${escapeHtml(claim.title)}</a></h3>
+                    ${incoming && claim.claimed_by_name ? `<p>From ${escapeHtml(claim.claimed_by_name)}</p>` : ''}
+                    ${claim.note ? `<p class="response-note">${escapeHtml(claim.note)}</p>` : ''}
+                    ${pending && !claim.available ? `<p>${claim.status === 'claimed' ? 'Another handoff is in progress.' : 'The report is currently unavailable.'}</p>` : ''}
+                    ${pending && incoming && !claim.proof_current ? '<p>The verification answer changed. Decline this claim so the claimant can try again.</p>' : ''}
+                    ${approved && contact ? `<p class="response-contact"><strong>Contact</strong> ${handoffContact(contact)}</p>` : ''}
+                    ${approved && !contact && incoming ? '<p>The other person can reach you using the contact details on your report.</p>' : ''}
+                    ${approved ? '<p class="response-handoff-note">Meet at a staffed campus desk or another public place. Confirm the return after the handoff.</p>' : ''}
+                    ${claim.moderation_note ? `<p>${escapeHtml(claim.moderation_note)}</p>` : ''}
                 </div>
-                ${pending && incoming ? `<button class="board-secondary" type="button" data-return-item="${escapeHtml(claim.id)}">Mark as returned</button>` : ''}
+                <div class="activity-row-actions">
+                    ${canApprove ? action('approve', 'Approve handoff') : ''}
+                    ${pending && incoming ? action('decline', 'Decline') : ''}
+                    ${pending && !incoming ? action('withdraw', 'Withdraw') : ''}
+                    ${approved && incoming ? action('return', 'Mark as returned') + action('decline', 'Cancel handoff', true) : ''}
+                    ${approved && !incoming ? action('withdraw', 'Cancel handoff', true) : ''}
+                </div>
             </article>`;
     }).join('');
 }

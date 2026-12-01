@@ -112,7 +112,8 @@ async function pruneExpiredAuthData() {
 async function start() {
   // Verify database connection
   try {
-    await pool.query('SELECT returned_at, secret_answer_hash FROM items LIMIT 0');
+    await pool.query('SELECT returned_at, secret_answer_hash, proof_version FROM items LIMIT 0');
+    await pool.query('SELECT state, kind, response_contact FROM item_responses LIMIT 0');
     await pool.query('SELECT token_hash FROM sessions LIMIT 0');
     await pool.query('SELECT is_guest FROM users LIMIT 0');
     console.log('🗄️  Database connected');
