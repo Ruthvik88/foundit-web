@@ -25,6 +25,7 @@ try {
 }
 const API_BASE = process.env.API_BASE || 'http://localhost:3000';
 const { SMOKE_ADMIN_EMAIL, SMOKE_ADMIN_PASSWORD } = process.env;
+const testCloudinary = process.env.SMOKE_CLOUDINARY === 'true';
 
 const TAG = '[TEST]';
 const ts = Date.now();
@@ -103,14 +104,6 @@ async function api(method, path, { token, body, form } = {}) {
   return { res, parsed: await parseBody(res) };
 }
 
-// 1x1 transparent PNG generated in-memory (no fixture file needed).
-function tinyPngBuffer() {
-  return Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    'base64'
-  );
-}
-
 function buildItemForm(title, secretAnswer) {
   const form = new FormData();
   form.set('type', 'found');
@@ -122,7 +115,6 @@ function buildItemForm(title, secretAnswer) {
   form.set('verification_question', `${TAG} What is the test answer?`);
   form.set('secret_answer', secretAnswer);
   form.set('emoji', '🔌');
-  form.set('image', new Blob([tinyPngBuffer()], { type: 'image/png' }), 'tiny.png');
   return form;
 }
 
@@ -147,7 +139,6 @@ async function main() {
   let tokenB = null;
   let claimItemId = null; // reported by A, claimed by B
   let ownItemId = null; // reported by A, used for the own-claim check
-  let imageItemId = null;
 
   // 1. Health -------------------------------------------------------
   await test('GET /api/health', async () => {
@@ -158,9 +149,42 @@ async function main() {
   });
 
   // 2. Auth ----------------------------------------------------------
+  await test('Guest sessions can post and claim, and cannot moderate', async () => {
+    const { res: reporterRes, parsed: reporterBody } = await api('POST', '/api/auth/guest');
+    const reporter = expectStatus(reporterRes, reporterBody, 201, 'guest sign-in');
+    if (!reporter.token || !reporter.user.is_guest || reporter.user.email !== null || reporter.user.is_admin) {
+      fail('Guest identity had unexpected permissions or credentials');
+    }
+
+    const { res: itemRes, parsed: itemBody } = await api('POST', '/api/items', {
+      token: reporter.token,
+      form: buildItemForm(`${TAG} Guest Item ${ts}`, 'guest answer'),
+    });
+    const item = expectStatus(itemRes, itemBody, 201, 'guest report');
+    createdItemIds.push(item.id);
+
+    const claimGuestRes = await api('POST', '/api/auth/guest');
+    const claimer = expectStatus(claimGuestRes.res, claimGuestRes.parsed, 201, 'claimant guest sign-in');
+    const claim = await api('PATCH', `/api/items/${item.id}/claim`, {
+      token: claimer.token, body: { answer: 'guest answer' },
+    });
+    const claimed = expectStatus(claim.res, claim.parsed, 200, 'guest claim');
+    if (!claimed.item.contact_info) fail('Verified guest claim did not get private contact details');
+
+    const moderation = await api('DELETE', `/api/items/${item.id}`, { token: reporter.token });
+    expectStatus(moderation.res, moderation.parsed, 403, 'guest moderation');
+    for (const { token } of [reporter, claimer]) {
+      const signOut = await api('POST', '/api/auth/logout', { token });
+      expectStatus(signOut.res, signOut.parsed, 204, 'guest sign-out');
+      const current = await api('GET', '/api/auth/me', { token });
+      expectStatus(current.res, current.parsed, 401, 'revoked guest session');
+    }
+    return 'post and claim succeeded, moderation blocked';
+  });
+
   await test('POST /api/auth/register', async () => {
     const { res, parsed } = await api('POST', '/api/auth/register', {
-      body: { name: `${TAG} User A`, email: emailA, password: 'Test@1234' },
+      body: { name: `${TAG} User A`, email: emailA, password: 'Test@1234-foundit' },
     });
     const body = expectStatus(res, parsed, 201, 'register');
     if (!body.token) fail('no token returned');
@@ -170,7 +194,7 @@ async function main() {
 
   await test('POST /api/auth/register duplicate → 400', async () => {
     const { res, parsed } = await api('POST', '/api/auth/register', {
-      body: { name: `${TAG} User A`, email: emailA, password: 'Test@1234' },
+      body: { name: `${TAG} User A`, email: emailA, password: 'Test@1234-foundit' },
     });
     expectStatus(res, parsed, 400, 'duplicate register');
     return 'duplicate rejected';
@@ -178,7 +202,7 @@ async function main() {
 
   await test('POST /api/auth/register user B', async () => {
     const { res, parsed } = await api('POST', '/api/auth/register', {
-      body: { name: `${TAG} User B`, email: emailB, password: 'Test@1234' },
+      body: { name: `${TAG} User B`, email: emailB, password: 'Test@1234-foundit' },
     });
     const body = expectStatus(res, parsed, 201, 'register B');
     tokenB = body.token;
@@ -187,7 +211,7 @@ async function main() {
 
   await test('POST /api/auth/login', async () => {
     const { res, parsed } = await api('POST', '/api/auth/login', {
-      body: { email: emailA, password: 'Test@1234' },
+      body: { email: emailA, password: 'Test@1234-foundit' },
     });
     const body = expectStatus(res, parsed, 200, 'login');
     if (!body.token) fail('no token returned');
@@ -240,20 +264,25 @@ async function main() {
   }
 
   // 4. Create with image -------------------------------------------------
-  await test('POST /api/items multipart + image → Cloudinary URL', async () => {
-    const title = `${TAG} Image Item ${ts}`;
+  await test('POST /api/items multipart report', async () => {
+    const form = buildItemForm(`${TAG} Multipart Item ${ts}`, 'plug answer');
+    if (testCloudinary) {
+      const png = await require('sharp')({ create: {
+        width: 8, height: 8, channels: 3, background: 'blue',
+      } }).png().toBuffer();
+      form.set('image', new Blob([png], { type: 'image/png' }), 'fixture.png');
+    }
     const { res, parsed } = await api('POST', '/api/items', {
       token: tokenA,
-      form: buildItemForm(title, 'plug answer'),
+      form,
     });
-    const body = expectStatus(res, parsed, 201, 'create with image');
+    const body = expectStatus(res, parsed, 201, 'create multipart report');
     if (!body.id) fail('no id returned');
-    imageItemId = body.id;
     createdItemIds.push(body.id);
-    if (!body.image_url || !/cloudinary|res\.cloudinary\.com/i.test(body.image_url)) {
+    if (testCloudinary && (!body.image_url || !/cloudinary|res\.cloudinary\.com/i.test(body.image_url))) {
       fail(`image_url is not a Cloudinary URL: ${String(body.image_url).slice(0, 120)}`);
     }
-    return body.image_url;
+    return testCloudinary ? body.image_url : 'report created';
   });
 
   await test('POST /api/items without auth → 401', async () => {
@@ -431,7 +460,7 @@ async function main() {
     console.log(`WARNING: ${createdItemIds.length} ${TAG} item(s) left in the database (cleanup incomplete).`);
   }
 
-  process.exit(failures > 0 ? 1 : 0);
+  process.exit(failures || missing ? 1 : 0);
 }
 
 main().catch((err) => {

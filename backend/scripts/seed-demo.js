@@ -275,9 +275,9 @@ async function main() {
     await pool.query(
       `INSERT INTO items
         (type, title, description, category, location, date_reported,
-         contact_name, contact_info, verification_question, secret_answer,
+         contact_name, contact_info, verification_question, secret_answer_hash,
          image_url, emoji, status, reported_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'active', $13, NOW() + INTERVAL '30 days')`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, foundit_hash_answer($10), $11, $12, 'active', $13, NOW() + INTERVAL '30 days')`,
       [
         item.type,
         item.title,

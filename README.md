@@ -15,7 +15,7 @@
 - **Suggested matches** — recent found reports ranked by title, category, and location
 - **Email notifications** when an item is claimed
 - **Image uploads** via Cloudinary
-- **JWT authentication** with bcrypt password hashing
+- **Guest and account sign-in** with revocable sessions and bcrypt password hashing for accounts
 - **Auto-expiry** — items expire after 30 days
 
 ---
@@ -28,7 +28,7 @@ campusclaim/
 │   ├── server.js           # Express entry point
 │   ├── db.js               # PostgreSQL Pool
 │   ├── middleware/
-│   │   └── auth.js         # JWT verification
+│   │   └── auth.js         # Account and guest sessions
 │   ├── routes/
 │   │   ├── auth.js         # /api/auth/*
 │   │   ├── items.js        # /api/items/*
@@ -55,10 +55,10 @@ campusclaim/
 
 ### Prerequisites
 
-- **Node.js** 18+
+- **Node.js** 24 LTS
 - **PostgreSQL** 14+ running locally
 - (Optional) Cloudinary account for image uploads
-- (Optional) Gmail App Password or SendGrid key for email notifications
+- Optional SMTP, Gmail, or SendGrid for claim notifications
 
 ### 1. Clone & Install
 
@@ -75,32 +75,37 @@ psql -d campusclaim -f schema.sql
 psql -d campusclaim -f seed.sql
 ```
 
-For an existing database, apply the campus pilot migration before starting the updated server:
+For an existing database, apply any pending migrations in order using the backend database role:
 
 ```bash
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/001-campus-pilot.sql
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/002-phase-one.sql
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/003-guest-access.sql
 ```
 
 ### 3. Configure Environment
 
 ```bash
 cp .env.example .env
-# Edit .env with your DATABASE_URL and JWT_SECRET
+# Edit .env with your DATABASE_URL and any optional integrations
 ```
 
 At minimum, set:
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `JWT_SECRET` | ✅ | Random string for signing tokens |
+| `DATABASE_CA_CERT` | | Trusted database CA in PEM format if the remote certificate uses a private CA |
 | `PORT` | | Server port (default: 3000) |
 | `CLIENT_URL` | | Frontend origin for CORS |
 | `CLOUDINARY_CLOUD_NAME` | | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | | Cloudinary API secret |
-| `EMAIL_USER` | | Gmail address |
+| `EMAIL_USER` | | Gmail address and email sender |
 | `EMAIL_PASS` | | Gmail App Password |
 | `SENDGRID_API_KEY` | | SendGrid API key (overrides Gmail) |
+| `SMTP_URL` | | SMTP URL (overrides SendGrid and Gmail) |
+
+Public browsing works without an account. Choose **Continue as guest** to post or claim without an email address or password. Guest access lasts up to eight hours in that browser tab. Use an account if you need to return later to manage reports. For optional claim notifications, account holders can choose **Verify email for notifications** in their profile. Gmail uses `EMAIL_USER` and `EMAIL_PASS`.
 
 ### 4. Start the Backend
 
@@ -114,7 +119,7 @@ Server runs at `http://localhost:3000`.
 
 ### 5. Serve the Frontend
 
-Open `http://localhost:3000/` to use the frontend served by Express. For separate frontend development, serve `frontend/` with VS Code Live Server on port 5500.
+Open the hosted frontend for the deployed API. To use a local frontend against a local API, temporarily point the `API_BASE` constants in `frontend/app.js` and `frontend/admin.html` to `http://localhost:3000`, then serve the pages from Express or Live Server on port 5500. Keep the Render URL in the deployable source.
 
 > **Tip:** The backend CORS config allows `localhost:5500` and `127.0.0.1:5500` by default.
 
@@ -128,7 +133,7 @@ UPDATE users SET is_admin = TRUE WHERE email = 'moderator@example.edu';
 
 The moderator can then sign in at `admin.html` or `/admin` on Vercel. To revoke access, set `is_admin` to `FALSE`. Remove the old `ADMIN_KEY` from your deployment configuration. Rotate any real Cloudinary or email credentials previously committed to the repository.
 
-To use the existing API smoke script against a local test instance, set `SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` for a test moderator account, then run `npm run test:api` from `backend`. The script creates and deletes test listings.
+To run the API smoke script against a disposable local database, set `SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` to a test moderator account. Run `npm run test:api` from `backend`. The script creates and deletes test listings. Set `SMOKE_CLOUDINARY=true` only when using a test Cloudinary account for an actual upload.
 
 ---
 
@@ -140,7 +145,11 @@ To use the existing API smoke script against a local test instance, set `SMOKE_A
 |---|---|---|---|
 | POST | `/api/auth/register` | No | Create account → `{ token, user }` |
 | POST | `/api/auth/login` | No | Sign in → `{ token, user }` |
-| GET | `/api/auth/me` | JWT | Get current user |
+| POST | `/api/auth/guest` | No | Start a guest session → `{ token, user }` |
+| GET | `/api/auth/me` | Session | Get current user and verification status |
+| POST | `/api/auth/logout` | Session | Revoke the current session |
+| POST | `/api/auth/verification/send` | Account session | Send an optional email verification code |
+| POST | `/api/auth/verification/confirm` | Account session | Enable email notifications by confirming a code |
 
 ### Items
 
@@ -149,9 +158,9 @@ To use the existing API smoke script against a local test instance, set `SMOKE_A
 | GET | `/api/items` | No | List items (query: `type`, `category`, `q`, `status`) |
 | GET | `/api/items/stats` | No | Active reports and confirmed returns |
 | GET | `/api/items/:id` | No | Get single item |
-| POST | `/api/items` | JWT | Create item (multipart/form-data with optional `image`) |
+| POST | `/api/items` | Account or guest session | Create item (multipart/form-data with optional `image`) |
 | GET | `/api/items/:id/suggestions` | Reporter | Recent found reports similar to the user's lost report |
-| PATCH | `/api/items/:id/claim` | JWT | Verify answer, claim item, and get reporter contact details |
+| PATCH | `/api/items/:id/claim` | Account or guest session | Verify answer, claim item, and get reporter contact details |
 | PATCH | `/api/items/:id/return` | Reporter | Confirm the handoff |
 | PATCH | `/api/items/:id/expire` | Admin | Close an active report |
 | DELETE | `/api/items/:id` | Admin | Remove a report |
@@ -160,8 +169,8 @@ To use the existing API smoke script against a local test instance, set `SMOKE_A
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| GET | `/api/matches/my` | JWT | Items claimed by current user |
-| GET | `/api/matches/incoming` | JWT | Verified claims on the current user's reports |
+| GET | `/api/matches/my` | Session | Items claimed by current user |
+| GET | `/api/matches/incoming` | Session | Verified claims on the current user's reports |
 
 ### Health
 
@@ -184,9 +193,11 @@ Use the repository root so the Render service has access to both `backend/` and 
 | Start Command | `npm --prefix backend start` |
 | Health Check Path | `/api/health` |
 
-In Supabase, open the intended active project and choose **Connect → Session pooler**. Use that project's connection string and database password for `DATABASE_URL` in Render's Environment settings. Keep the host, port, and project-specific username together as displayed. URL-encode reserved characters in the password. Set `JWT_SECRET` and any Cloudinary or email variables in Render, and let Render provide `PORT`.
+In Supabase, open the intended active project and choose **Connect → Session pooler**. Set the connection string and database password as `DATABASE_URL` on Render. Keep the host, port, and username together as displayed, and URL-encode reserved characters in the password. Remote PostgreSQL connections require certificate validation. Set `DATABASE_CA_CERT` if the host uses a private CA. Use the database owner or a backend role with matching table access and RLS privileges. Let Render provide `PORT`.
 
-For a fresh database apply `backend/schema.sql`. For an existing FoundIt database that predates the campus-pilot schema, apply `backend/migrations/001-campus-pilot.sql` to preserve existing data.
+For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database, then schedule a short posting/claiming maintenance window around the cutover. Apply any pending migrations in order: `001-campus-pilot.sql`, `002-phase-one.sql`, then `003-guest-access.sql`. Migration 002 replaces the plaintext answer column with hashes. Earlier backend builds expect that column, and existing JWT sessions will require users to sign in again after that cutover. Migration 003 enables guest identities and preserves existing accounts and reports.
+
+Use `CLIENT_URL=https://foundit-web-murex.vercel.app` for the current split deployment. Sign-in, reporting, and claiming work independently of email settings. Keep the existing `EMAIL_USER` and `EMAIL_PASS` settings for optional Gmail delivery on a host that supports outbound Gmail SMTP. Rotate any still-active secrets that appeared in Git history. Verify read-only endpoints first, then start a guest session and submit a test report.
 
 The Render URL serves the board at `/`, moderation at `/admin`, and the API at `/api`. For a custom frontend or custom domain, set `CLIENT_URL` to its HTTPS origin. Verify `/api/health` and `/api/items?limit=1` after deploy. The second endpoint confirms that the app can query the listings table.
 
@@ -198,7 +209,6 @@ The Render URL serves the board at `/`, moderation at `/admin`, and the API at `
 4. Connect your GitHub repo
 5. Set environment variables in the Railway dashboard:
    - `DATABASE_URL` — provided automatically by the Postgres plugin
-   - `JWT_SECRET` — generate a random string
    - `CLIENT_URL` — your Vercel frontend URL
    - Cloudinary & email vars as needed
 6. Railway will auto-detect `railway.json` and deploy
@@ -208,7 +218,7 @@ The Render URL serves the board at `/`, moderation at `/admin`, and the API at `
 1. Push the `frontend/` folder to a GitHub repo (or the same repo)
 2. Import on [Vercel](https://vercel.com)
 3. Set the root directory to `frontend/`
-4. Set `configuredApiBase` in `api-config.js` to your public Railway backend URL (HTTPS). Both frontend pages use it.
+4. The `API_BASE` constants in `app.js` and `admin.html` target the public Render backend. Update both if you migrate to a different backend URL.
 5. Deploy. The frontend serves the listings at `/` and moderation at `/admin`.
 
 ---

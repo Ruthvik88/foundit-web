@@ -24,7 +24,7 @@ router.get('/my', requireAuth, async (req, res) => {
 
     res.set('Cache-Control', 'private, no-store').json(result.rows);
   } catch (err) {
-    console.error('GET /api/matches/my error:', err);
+    console.error('GET /api/matches/my error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch your claims' });
   }
 });
@@ -42,7 +42,8 @@ router.get('/incoming', requireAuth, async (req, res) => {
         i.date_reported,
         i.verification_question, i.image_url, i.emoji, i.status,
         i.created_at, i.returned_at,
-        u.id AS claimed_by_id, u.name AS claimed_by_name, u.email AS claimed_by_email
+        u.id AS claimed_by_id, u.name AS claimed_by_name,
+        CASE WHEN u.email_verified_at IS NOT NULL THEN u.email END AS claimed_by_email
       FROM matches m
       JOIN items i ON m.item_id = i.id
       LEFT JOIN users u ON m.claimed_by = u.id
@@ -53,7 +54,7 @@ router.get('/incoming', requireAuth, async (req, res) => {
 
     res.set('Cache-Control', 'private, no-store').json(result.rows);
   } catch (err) {
-    console.error('GET /api/matches/incoming error:', err);
+    console.error('GET /api/matches/incoming error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch incoming claims' });
   }
 });

@@ -53,7 +53,7 @@
                             <circle cx="11" cy="11" r="8"></circle>
                             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                         </svg>
-                        <input type="text" id="searchInput" placeholder="Search by item, location, or tag...">
+                        <input type="search" id="searchInput" aria-label="Search item reports" maxlength="200" placeholder="Search by item or location...">
                     </div>
                 </div>
             </section>
@@ -98,10 +98,10 @@
                     <button class="cat-btn" data-cat="accessories"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> Accessories</button>
                     <button class="cat-btn" data-cat="keys"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg> Keys & IDs</button>
                 </div>
-                <div class="advanced-filters" style="display: flex; gap: 12px; margin-top: 16px; width: 100%; flex-wrap: wrap; align-items: center;">
+                <div class="advanced-filters" id="advancedFilters" style="display: flex; gap: 12px; margin-top: 16px; width: 100%; flex-wrap: wrap; align-items: center;">
                     <div class="search-bar location-filter" style="margin: 0; min-width: 200px; flex: 1;">
                         <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                        <input type="text" id="locationFilter" placeholder="Filter by location...">
+                        <input type="search" id="locationFilter" aria-label="Filter reports by location" maxlength="200" placeholder="Filter by location...">
                     </div>
                     <div class="status-filters" id="statusFilter" style="display: flex; gap: 8px; flex-wrap: wrap;">
                         <button class="cat-btn active" data-status="active">Active</button>
@@ -125,8 +125,8 @@
             </div>
 
             <!-- Loading State -->
-            <div class="loading-state" id="loadingState" style="display: none;">
-                <div class="loading-spinner"></div>
+            <div class="loading-state" id="loadingState" role="status" style="display: none;">
+                <div class="loading-spinner" aria-hidden="true"></div>
                 <p>Loading items...</p>
             </div>
 
@@ -136,6 +136,11 @@
                 <h3>Nothing found!</h3>
                 <p>We couldn't find any items matching your criteria.</p>
             </div>
+            <div class="empty-state" id="itemsError" hidden>
+                <p role="alert" id="itemsErrorMessage"></p>
+                <button type="button" class="load-more-btn" id="retryItemsBtn">Try again</button>
+            </div>
+            <p class="sr-only" id="itemsAnnouncement" role="status"></p>
 
             <!-- FAB -->
             <button class="fab" id="fabBtn" aria-label="Submit Report">
@@ -163,11 +168,12 @@
         <section id="profile-view" class="view-container">
             <div class="profile-header-card">
                 <div class="profile-user-info">
-                    <img src="https://ui-avatars.com/api/?name=Ruthvik&background=c7d2fe&color=3730a3&size=80" alt="Ruthvik" class="profile-avatar" id="profileAvatar">
+                    <span class="profile-avatar" id="profileAvatar" aria-hidden="true"></span>
                     <div class="profile-details">
                         <h2 id="profileName">Ruthvik</h2>
                         <p class="student-id" id="profileEmail"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> Student ID: LUM-2023-4892</p>
                         <button class="edit-profile-btn" id="editProfileBtn">Edit Profile</button>
+                        <button type="button" class="edit-profile-btn" id="verifyEmailBtn" hidden>Verify email for notifications</button>
                         <div id="editProfileForm" style="display: none; margin-top: 10px;">
                             <input type="text" id="editProfileNameInput" placeholder="Your Name" style="padding: 5px; border-radius: 4px; border: 1px solid var(--border); width: 100%;">
                             <div style="margin-top: 5px; display: flex; gap: 5px;">
@@ -199,7 +205,7 @@
                                 <span>Matches for your items</span>
                             </div>
                         </div>
-                        <div class="toggle active" data-pref="push_notifications"></div>
+                        <button type="button" class="toggle active" aria-label="Push notifications" disabled></button>
                     </div>
                     <div class="pref-item">
                         <div class="pref-info">
@@ -209,7 +215,7 @@
                                 <span>Weekly campus finds</span>
                             </div>
                         </div>
-                        <div class="toggle" data-pref="email_digests"></div>
+                        <button type="button" class="toggle" aria-label="Email digests" disabled></button>
                     </div>
                     <div class="pref-item">
                         <div class="pref-info">
@@ -219,7 +225,7 @@
                                 <span>For accurate reporting</span>
                             </div>
                         </div>
-                        <div class="toggle active" data-pref="location_services"></div>
+                        <button type="button" class="toggle active" aria-label="Location services" disabled></button>
                     </div>
                     <div class="pref-item">
                         <div class="pref-info">
@@ -229,7 +235,7 @@
                                 <span>Switch to dark theme</span>
                             </div>
                         </div>
-                        <div class="toggle" data-pref="darkmode"></div>
+                        <button type="button" class="toggle" data-pref="darkmode" role="switch" aria-label="Dark mode" aria-checked="false"></button>
                     </div>
                 </div>
 
@@ -381,11 +387,10 @@
         </section>
 
         <!-- Slide-in Form / Bottom Sheet -->
-        <div class="overlay" id="formOverlay"></div>
-        <aside class="slide-panel" id="formPanel">
+        <dialog class="slide-panel" id="formPanel" aria-labelledby="reportTitle">
             <div class="panel-header">
-                <h2>Submit a Report</h2>
-                <button class="close-btn" id="closePanelBtn">
+                <h2 id="reportTitle">Submit a Report</h2>
+                <button type="button" class="close-btn" id="closePanelBtn" aria-label="Close report form">
                     <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
                         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -395,7 +400,7 @@
             </div>
 
             <form id="reportForm" class="report-form">
-                <div class="form-toggle">
+                <div class="form-toggle" role="group" aria-label="Report type">
                     <input type="radio" id="typeLost" name="reportType" value="lost" checked>
                     <label for="typeLost">I lost something</label>
                     <input type="radio" id="typeFound" name="reportType" value="found">
@@ -403,12 +408,12 @@
                     <div class="toggle-pill"></div>
                 </div>
 
-                <div class="form-group" id="itemNameGroup" style="order: 1;">
+                <div class="form-group" id="itemNameGroup">
                     <label for="itemName">Item Name</label>
-                    <input type="text" id="itemName" required placeholder="e.g., Blue Hydro Flask">
+                    <input type="text" id="itemName" required maxlength="120" placeholder="e.g., Blue Hydro Flask">
                 </div>
 
-                <div class="form-row" id="itemCategoryRowGroup" style="order: 2;">
+                <div class="form-row" id="itemCategoryRowGroup">
                     <div class="form-group">
                         <label for="itemCategory">Category</label>
                         <select id="itemCategory" required>
@@ -425,17 +430,35 @@
                     </div>
                 </div>
 
-                <div class="form-group" id="itemLocationGroup" style="order: 4;">
-                    <label for="itemLocation" id="itemLocationLabel">Location</label>
-                    <input type="text" id="itemLocation" required placeholder="e.g., Library 2nd Floor">
-                </div>
-
-                <div class="form-group" id="itemDescGroup" style="order: 3;">
+                <div class="form-group" id="itemDescGroup">
                     <label for="itemDesc">Description</label>
-                    <textarea id="itemDesc" rows="3" required placeholder="Any distinguishing features..."></textarea>
+                    <textarea id="itemDesc" rows="3" required maxlength="2000" placeholder="Any distinguishing features..."></textarea>
                 </div>
 
-                <div class="form-group" id="itemImageGroup" style="order: 8;">
+                <div class="form-group" id="itemLocationGroup">
+                    <label for="itemLocation" id="itemLocationLabel">Location</label>
+                    <input type="text" id="itemLocation" required maxlength="160" placeholder="e.g., Library 2nd Floor">
+                </div>
+
+                <div class="form-group" id="contactInfoGroup">
+                    <label for="contactInfo">Your Contact (Email/Phone)</label>
+                    <input type="text" id="contactInfo" required maxlength="254" placeholder="How should people reach you?">
+                    <small>Shared with the person who verifies the claim.</small>
+                </div>
+
+                <div class="form-row" id="verificationGroup">
+                    <div class="form-group">
+                        <label for="verificationQuestion">Verification Question</label>
+                        <input type="text" id="verificationQuestion" required maxlength="240"
+                            placeholder="e.g., What color is the sticker?">
+                    </div>
+                    <div class="form-group">
+                        <label for="verificationAnswer">Verification Answer</label>
+                        <input type="text" id="verificationAnswer" required maxlength="240" placeholder="e.g., blue">
+                    </div>
+                </div>
+
+                <div class="form-group" id="itemImageGroup">
                     <label for="itemImage">Add a photo</label>
                     <label class="image-upload" for="itemImage" id="imageUploadLabel">
                         <span class="image-upload-icon">+</span>
@@ -444,38 +467,20 @@
                             <small>PNG, JPG, or WebP. A clear photo helps people verify the match.</small>
                         </span>
                     </label>
-                    <input type="file" id="itemImage" accept="image/*" class="file-input">
+                    <input type="file" id="itemImage" accept="image/jpeg,image/png,image/webp" class="file-input" aria-label="Add a photo">
                     <div class="image-preview" id="imagePreview" hidden>
                         <img id="imagePreviewImg" alt="Selected item preview">
                         <button type="button" class="remove-image-btn" id="removeImageBtn">Remove photo</button>
                     </div>
                 </div>
 
-                <div class="form-group" id="contactInfoGroup" style="order: 6;">
-                    <label for="contactInfo">Your Contact (Email/Phone)</label>
-                    <input type="text" id="contactInfo" required placeholder="How should people reach you?">
-                    <small>Shared with the person who verifies the claim.</small>
-                </div>
-
-                <div class="form-row" id="verificationGroup" style="order: 7;">
-                    <div class="form-group">
-                        <label for="verificationQuestion">Verification Question</label>
-                        <input type="text" id="verificationQuestion" required
-                            placeholder="e.g., What color is the sticker?">
-                    </div>
-                    <div class="form-group">
-                        <label for="verificationAnswer">Verification Answer</label>
-                        <input type="text" id="verificationAnswer" required placeholder="e.g., blue">
-                    </div>
-                </div>
-
-                <button type="submit" class="submit-btn" style="order: 9;">Submit Report</button>
+                <p class="auth-error" id="reportError" role="alert" hidden></p>
+                <button type="submit" class="submit-btn">Submit Report</button>
             </form>
-        </aside>
+        </dialog>
 
         <!-- Item Detail Dialog -->
-        <div class="dialog-overlay" id="itemDialogOverlay"></div>
-        <section class="item-dialog" id="itemDialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+        <dialog class="item-dialog" id="itemDialog" aria-labelledby="dialogTitle">
             <button class="dialog-close" id="closeDialogBtn" aria-label="Close item details">
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -484,11 +489,10 @@
                 </svg>
             </button>
             <div id="dialogContent"></div>
-        </section>
+        </dialog>
 
         <!-- Auth Modal -->
-        <div class="auth-overlay" id="authOverlay"></div>
-        <div class="auth-modal" id="authModal">
+        <dialog class="auth-modal" id="authModal" aria-labelledby="authTitle">
             <button class="dialog-close" id="closeAuthBtn" aria-label="Close authentication">
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -502,7 +506,7 @@
                     <div class="logo-icon"></div>
                     FoundIt
                 </div>
-                <p style="color: var(--text-muted); font-size: 0.95rem;">Sign in to report and claim items</p>
+                <p id="authTitle" style="color: var(--text-muted); font-size: 0.95rem;">Sign in to report and claim items</p>
             </div>
 
             <div class="auth-tabs">
@@ -515,13 +519,13 @@
             <form id="loginForm" class="auth-form">
                 <div class="form-group">
                     <label for="loginEmail">Email</label>
-                    <input type="email" id="loginEmail" required placeholder="you@college.edu">
+                    <input type="email" id="loginEmail" autocomplete="username" required placeholder="you@college.edu">
                 </div>
                 <div class="form-group">
                     <label for="loginPassword">Password</label>
-                    <input type="password" id="loginPassword" required placeholder="Your password" minlength="6">
+                    <input type="password" id="loginPassword" autocomplete="current-password" required placeholder="Your password">
                 </div>
-                <div class="auth-error" id="loginError" style="display:none;"></div>
+                <div class="auth-error" id="loginError" role="alert" hidden></div>
                 <button type="submit" class="submit-btn">Sign In</button>
             </form>
 
@@ -529,20 +533,40 @@
             <form id="registerForm" class="auth-form" style="display: none;">
                 <div class="form-group">
                     <label for="registerName">Full Name</label>
-                    <input type="text" id="registerName" required placeholder="Alex Johnson">
+                    <input type="text" id="registerName" autocomplete="name" required maxlength="120" placeholder="Alex Johnson">
                 </div>
                 <div class="form-group">
                     <label for="registerEmail">Email</label>
-                    <input type="email" id="registerEmail" required placeholder="you@college.edu">
+                    <input type="email" id="registerEmail" autocomplete="username" required placeholder="you@college.edu">
                 </div>
                 <div class="form-group">
                     <label for="registerPassword">Password</label>
-                    <input type="password" id="registerPassword" required placeholder="Min. 6 characters" minlength="6">
+                    <input type="password" id="registerPassword" autocomplete="new-password" required placeholder="At least 12 characters" minlength="12" maxlength="72">
                 </div>
-                <div class="auth-error" id="registerError" style="display:none;"></div>
+                <div class="auth-error" id="registerError" role="alert" hidden></div>
                 <button type="submit" class="submit-btn">Create Account</button>
             </form>
-        </div>
+            <div class="guest-option">
+                <button type="button" class="load-more-btn" id="guestLoginBtn" aria-describedby="guestLoginHint">Continue as guest</button>
+                <p id="guestLoginHint">Guest access lasts up to 8 hours in this tab. Use an account to manage reports later.</p>
+                <p class="auth-error" id="guestLoginError" role="alert" hidden></p>
+            </div>
+        </dialog>
+        <dialog class="auth-modal" id="emailDialog" aria-labelledby="emailDialogTitle">
+            <button type="button" class="dialog-close" id="closeEmailDialogBtn" aria-label="Close email verification">×</button>
+            <h2 id="emailDialogTitle">Verify email for notifications</h2>
+            <p>Request a code and paste it here to receive email when an item you report is claimed.</p>
+            <form class="auth-form" id="emailVerificationForm">
+                <button type="button" class="load-more-btn" id="sendEmailCodeBtn">Send verification code</button>
+                <div class="form-group">
+                    <label for="emailCode">Verification code</label>
+                    <input id="emailCode" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="32" required>
+                </div>
+                <button type="submit" class="submit-btn">Verify email</button>
+            </form>
+            <p id="emailVerificationStatus" role="status"></p>
+            <p id="emailVerificationError" class="auth-error" role="alert" hidden></p>
+        </dialog>
     </div>
     <script src="api-config.js"></script>
     <script src="app.js"></script>

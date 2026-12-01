@@ -2,7 +2,7 @@
 -- Run after schema.sql: psql -d campusclaim -f seed.sql
 -- Note: These items have no reported_by user since they're seed data
 
-INSERT INTO items (type, title, description, category, location, date_reported, contact_name, contact_info, verification_question, secret_answer, emoji, status) VALUES
+INSERT INTO items (type, title, description, category, location, date_reported, contact_name, contact_info, verification_question, secret_answer_hash, emoji, status) VALUES
 (
   'lost',
   'MacBook Pro Charger',
@@ -13,7 +13,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Alex Johnson',
   'student1@college.edu',
   'What color is the sticker on the charger block?',
-  'blue',
+  foundit_hash_answer('blue'),
   '💻',
   'active'
 ),
@@ -27,7 +27,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Jordan Smith',
   '555-0192',
   'Where was the beanie left?',
-  'cafeteria',
+  foundit_hash_answer('cafeteria'),
   '🧢',
   'active'
 ),
@@ -41,7 +41,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Sam Rivera',
   'student2@college.edu',
   'Where is the dent on the flask?',
-  'bottom',
+  foundit_hash_answer('bottom'),
   '💧',
   'active'
 ),
@@ -55,7 +55,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Campus Security',
   'Campus Security',
   'What color is the lanyard?',
-  'red',
+  foundit_hash_answer('red'),
   '🔑',
   'active'
 ),
@@ -69,7 +69,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Taylor Kim',
   'student3@college.edu',
   'What color is the carrying case?',
-  'black',
+  foundit_hash_answer('black'),
   '🎧',
   'active'
 ),
@@ -83,7 +83,7 @@ INSERT INTO items (type, title, description, category, location, date_reported, 
   'Art Department',
   'artdept@college.edu',
   'What type of watch face is it (digital or analog)?',
-  'digital',
+  foundit_hash_answer('digital'),
   '⌚',
   'active'
 );

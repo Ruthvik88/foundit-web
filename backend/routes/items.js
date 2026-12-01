@@ -2,7 +2,9 @@ const express = require('express');
 const multer = require('multer');
 const pool = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { limitAttempts } = require('../middleware/rate-limit');
 const { uploadImage } = require('../services/cloudinary');
+const { prepareImage } = require('../services/images');
 const { sendClaimNotification } = require('../services/email');
 
 const router = express.Router();
@@ -10,15 +12,11 @@ const router = express.Router();
 // Multer — store in memory for Cloudinary upload
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files are allowed'), false);
-    }
-  },
+  limits: { fileSize: 5 * 1024 * 1024, fieldSize: 8192, fields: 10, files: 1, parts: 12 },
 });
+
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const categories = ['electronics', 'clothing', 'accessories', 'keys', 'other'];
 
 // Public responses exclude reporter contact details and verification answers.
 const PUBLIC_COLUMNS = `
@@ -31,6 +29,14 @@ const PUBLIC_COLUMNS = `
 router.get('/', async (req, res) => {
   try {
     const { type, category, q, status = 'active', location, limit = 12, offset = 0 } = req.query;
+    if ([type, category, q, status, location].some(value =>
+      value !== undefined && (typeof value !== 'string' || value.length > 200))
+      || (type && !['lost', 'found', 'all'].includes(type))
+      || !['active', 'claimed', 'returned', 'expired', 'all'].includes(status)
+      || !/^\d{1,3}$/.test(String(limit)) || typeof limit === 'object' || Number(limit) < 1 || Number(limit) > 100
+      || !/^\d{1,6}$/.test(String(offset)) || typeof offset === 'object') {
+      return res.status(400).json({ error: 'Check the filters and pagination values.' });
+    }
 
     let baseQuery = `FROM items WHERE 1=1`;
     const params = [];
@@ -88,7 +94,7 @@ router.get('/', async (req, res) => {
         hasMore: hasMore
     });
   } catch (err) {
-    console.error('GET /api/items error:', err);
+    console.error('GET /api/items error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch items' });
   }
 });
@@ -102,7 +108,7 @@ router.get('/stats', async (req, res) => {
     `);
     res.json(rows[0]);
   } catch (err) {
-    console.error('GET /api/items/stats error:', err);
+    console.error('GET /api/items/stats error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to load item totals' });
   }
 });
@@ -136,7 +142,7 @@ router.get('/:id/suggestions', requireAuth, async (req, res) => {
     `, [report.title, report.category, report.location, req.user.id]);
     res.json(rows);
   } catch (err) {
-    console.error('GET item suggestions error:', err);
+    console.error('GET item suggestions error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to load suggested matches' });
   }
 });
@@ -155,13 +161,16 @@ router.get('/:id', async (req, res) => {
 
     res.json(result.rows[0]);
   } catch (err) {
-    console.error('GET /api/items/:id error:', err);
+    console.error('GET /api/items/:id error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch item' });
   }
 });
 
 // POST /api/items
-router.post('/', requireAuth, upload.single('image'), async (req, res) => {
+router.post('/', requireAuth,
+  limitAttempts('report-ip', req => req.ip, 40, 3600),
+  limitAttempts('report-account', req => req.user.id, 15, 3600),
+  upload.single('image'), async (req, res) => {
   try {
     const {
       type,
@@ -174,31 +183,60 @@ router.post('/', requireAuth, upload.single('image'), async (req, res) => {
       secret_answer,
       emoji,
       date_reported,
-    } = req.body;
-
-    // Validation
-    if (!type || !title || !category || !location || !contact_info || !secret_answer) {
-      return res.status(400).json({
-        error: 'Required fields: type, title, category, location, contact_info, secret_answer',
-      });
-    }
+    } = req.body || {};
 
     if (!['lost', 'found'].includes(type)) {
-      return res.status(400).json({ error: 'Type must be "lost" or "found"' });
+      return res.status(400).json({ field: 'reportType', error: 'Select Lost or Found.' });
+    }
+    if (!categories.includes(category)) {
+      return res.status(400).json({ field: 'itemCategory', error: 'Select an item category.' });
     }
 
-    // Upload image to Cloudinary if present
+    const fields = [
+      [title, 'itemName', 'Item name', 120, true],
+      [description, 'itemDesc', 'Description', 2000, false],
+      [location, 'itemLocation', 'Location', 160, true],
+      [contact_info, 'contactInfo', 'Contact information', 254, true],
+      [verification_question, 'verificationQuestion', 'Verification question', 240, true],
+      [secret_answer, 'verificationAnswer', 'Verification answer', 240, true],
+    ];
+    for (const [value, field, label, max, required] of fields) {
+      if (value == null && !required) continue;
+      if (typeof value !== 'string' || (required && !value.trim()) || value.trim().length > max) {
+        return res.status(400).json({ field, error: `${label} must ${required ? 'be filled in and ' : ''}have at most ${max} characters.` });
+      }
+    }
+
+    const reportedDate = date_reported || new Date().toISOString().slice(0, 10);
+    const parsedDate = typeof reportedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(reportedDate)
+      ? new Date(reportedDate) : null;
+    if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || reportedDate.startsWith('0000')
+      || parsedDate.toISOString().slice(0, 10) !== reportedDate) {
+      return res.status(400).json({ field: 'itemDate', error: 'Enter a valid calendar date.' });
+    }
+
     let imageUrl = null;
     if (req.file) {
-      imageUrl = await uploadImage(req.file.buffer, req.file.originalname);
+      const image = await prepareImage(req.file.buffer);
+      if (!image) {
+        return res.status(400).json({ field: 'itemImage', error: 'Choose a valid JPEG, PNG, or WebP photo under 24 megapixels.' });
+      }
+      try {
+        imageUrl = await uploadImage(image);
+      } catch (err) {
+        console.error('Cloudinary upload failed:', err.http_code || err.name);
+      }
+      if (!imageUrl) {
+        return res.status(503).json({ field: 'itemImage', error: 'The photo could not be stored. Retry or remove it and submit the report.' });
+      }
     }
 
     const result = await pool.query(
       `INSERT INTO items
         (type, title, description, category, location, date_reported,
-         contact_name, contact_info, verification_question, secret_answer,
+         contact_name, contact_info, verification_question, secret_answer_hash,
          image_url, emoji, reported_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, foundit_hash_answer($10), $11, $12, $13)
        RETURNING ${PUBLIC_COLUMNS}`,
       [
         type,
@@ -206,36 +244,45 @@ router.post('/', requireAuth, upload.single('image'), async (req, res) => {
         description ? description.trim() : null,
         category,
         location.trim(),
-        date_reported || new Date().toISOString().split('T')[0],
+        reportedDate,
         req.user.name,                       // contact_name from auth user
         contact_info.trim(),
-        verification_question || null,
+        verification_question.trim(),
         secret_answer.trim(),
         imageUrl,
-        emoji || null,
+        typeof emoji === 'string' ? emoji.slice(0, 1000) : null,
         req.user.id,
       ]
     );
 
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error('POST /api/items error:', err);
+    console.error('POST /api/items error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to create item' });
   }
 });
 
 // PATCH /api/items/:id/claim
-router.patch('/:id/claim', requireAuth, async (req, res) => {
+router.patch('/:id/claim', requireAuth,
+  limitAttempts('claim-ip', req => req.ip, 120, 900),
+  limitAttempts('claim-item-ip', req => `${req.ip}:${req.params.id.toLowerCase()}`, 10, 900),
+  limitAttempts('claim-account', req => req.user.id, 20, 900),
+  limitAttempts('claim-item', req => `${req.user.id}:${req.params.id.toLowerCase()}`, 5, 900),
+  async (req, res) => {
   try {
-    const { answer } = req.body;
+    const { answer } = req.body || {};
 
-    if (typeof answer !== 'string' || !answer.trim()) {
+    if (typeof answer !== 'string' || !answer.trim() || answer.trim().length > 240) {
       return res.status(400).json({ error: 'Answer is required' });
     }
+    if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Item not found' });
 
     const itemResult = await pool.query(
-      'SELECT id, title, status, reported_by, secret_answer, expires_at <= NOW() AS expired FROM items WHERE id = $1',
-      [req.params.id]
+      `SELECT id, status, reported_by, expires_at <= NOW() AS expired,
+         CASE WHEN status = 'active' AND expires_at > NOW() AND reported_by IS DISTINCT FROM $3::uuid
+           THEN foundit_answer_matches($2, secret_answer_hash) ELSE FALSE END AS answer_matches
+       FROM items WHERE id = $1`,
+      [req.params.id, answer.trim(), req.user.id],
     );
 
     if (itemResult.rows.length === 0) {
@@ -253,11 +300,7 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'You cannot claim an item you reported yourself' });
     }
 
-    // Case-insensitive answer comparison
-    const userAnswer = answer.trim().toLowerCase();
-    const correctAnswer = (item.secret_answer || '').trim().toLowerCase();
-
-    if (userAnswer !== correctAnswer) {
+    if (!item.answer_matches) {
       return res.status(400).json({ error: 'Incorrect answer' });
     }
 
@@ -278,13 +321,15 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
       return res.status(409).json({ error: 'This item is no longer available to claim' });
     }
 
-    sendClaimNotification(claimed.contact_info, claimed.title, req.user.name).catch((err) => {
-      console.error('Email notification failed:', err);
+    pool.query('SELECT email FROM users WHERE id = $1 AND email_verified_at IS NOT NULL', [claimed.reported_by])
+      .then(({ rows: [reporter] }) => reporter && sendClaimNotification(reporter.email, claimed.title, req.user.name))
+      .catch(err => {
+        console.error('Claim notification failed:', err.code || err.name);
     });
 
     res.set('Cache-Control', 'private, no-store').json({ success: true, item: claimed });
   } catch (err) {
-    console.error('PATCH /api/items/:id/claim error:', err);
+    console.error('PATCH /api/items/:id/claim error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to process claim' });
   }
 });
@@ -302,7 +347,7 @@ router.patch('/:id/return', requireAuth, async (req, res) => {
     }
     res.json({ success: true, item });
   } catch (err) {
-    console.error('PATCH item return error:', err);
+    console.error('PATCH item return error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to confirm return' });
   }
 });
@@ -318,7 +363,7 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res) => {
 
     res.json({ success: true });
   } catch (err) {
-    console.error('DELETE /api/items/:id error:', err);
+    console.error('DELETE /api/items/:id error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to delete item' });
   }
 });
@@ -338,7 +383,7 @@ router.patch('/:id/expire', requireAuth, requireAdmin, async (req, res) => {
 
     res.json({ success: true, item: result.rows[0] });
   } catch (err) {
-    console.error('PATCH /api/items/:id/expire error:', err);
+    console.error('PATCH /api/items/:id/expire error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to expire item' });
   }
 });

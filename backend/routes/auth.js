@@ -1,111 +1,155 @@
+const { createHash, randomBytes } = require('node:crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const pool = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const {
+  accountDetails, createSession, createGuestSession, requireAuth,
+} = require('../middleware/auth');
+const { limitAttempts } = require('../middleware/rate-limit');
+const { sendVerificationCode } = require('../services/email');
 
 const router = express.Router();
+const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
-const SALT_ROUNDS = 10;
-
-function generateToken(user) {
-  return jwt.sign(
-    { id: user.id, name: user.name, email: user.email },
-    process.env.JWT_SECRET,
-    { expiresIn: '7d' }
-  );
+function normalizeEmail(email) {
+  return typeof email === 'string' ? email.trim().toLowerCase().slice(0, 255) : '';
 }
 
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
+function codeHash(code) {
+  return createHash('sha256').update(code.toLowerCase()).digest('hex');
+}
+
+async function issueSession(res, user, status) {
+  const token = await createSession(user.id);
+  res.set('Cache-Control', 'private, no-store').status(status).json({ token, user: accountDetails(user) });
+}
+
+router.post('/register', limitAttempts('register-ip', req => req.ip, 12, 3600), async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
-
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: 'Name, email, and password are required' });
+    const { name, password } = req.body || {};
+    const email = normalizeEmail(req.body?.email);
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 120
+      || !EMAIL_PATTERN.test(email) || email.length > 254 || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Enter your name, a valid email, and a password.' });
     }
-
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    if (password.length < 12 || Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ error: 'Use a password of at least 12 characters and at most 72 bytes.' });
     }
-
-    // Check if email already exists
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email.toLowerCase()]);
-    if (existing.rows.length > 0) {
-      return res.status(400).json({ error: 'An account with this email already exists' });
-    }
-
-    const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-
-    const result = await pool.query(
-      'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email',
-      [name.trim(), email.toLowerCase().trim(), passwordHash]
+    const passwordHash = await bcrypt.hash(password, 10);
+    const { rows: [user] } = await pool.query(
+      `INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO NOTHING
+       RETURNING id, name, email, is_admin, is_guest, email_verified_at`,
+      [name.trim(), email, passwordHash],
     );
-
-    const user = result.rows[0];
-    const token = generateToken(user);
-
-    res.status(201).json({ token, user });
+    if (!user) return res.status(400).json({ error: 'An account with this email already exists. Sign in instead.' });
+    await issueSession(res, user, 201);
   } catch (err) {
-    console.error('Register error:', err);
-    res.status(500).json({ error: 'Failed to create account' });
+    next(err);
   }
 });
 
-// POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/guest', limitAttempts('guest-ip', req => req.ip, 15, 3600), async (_req, res, next) => {
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
-    }
-
-    const result = await pool.query(
-      'SELECT id, name, email, password_hash FROM users WHERE email = $1',
-      [email.toLowerCase().trim()]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-
-    const user = result.rows[0];
-    const validPassword = await bcrypt.compare(password, user.password_hash);
-
-    if (!validPassword) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-
-    const token = generateToken(user);
-
-    res.json({
-      token,
-      user: { id: user.id, name: user.name, email: user.email },
-    });
+    const session = await createGuestSession();
+    res.set('Cache-Control', 'private, no-store').status(201).json(session);
   } catch (err) {
-    console.error('Login error:', err);
-    res.status(500).json({ error: 'Failed to log in' });
+    next(err);
   }
 });
 
-// GET /api/auth/me
-router.get('/me', requireAuth, async (req, res) => {
-  try {
-    const result = await pool.query(
-      'SELECT id, name, email, is_admin FROM users WHERE id = $1',
-      [req.user.id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
+router.post('/login',
+  limitAttempts('login-ip', req => req.ip, 30, 900),
+  limitAttempts('login-account', req => normalizeEmail(req.body?.email), 10, 900),
+  async (req, res, next) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const { password } = req.body || {};
+      if (!EMAIL_PATTERN.test(email) || email.length > 254 || typeof password !== 'string' || !password || password.length > 512) {
+        return res.status(400).json({ error: 'Enter your email and password.' });
+      }
+      const { rows: [user] } = await pool.query(
+        'SELECT id, name, email, password_hash, is_admin, is_guest, email_verified_at FROM users WHERE email = $1',
+        [email],
+      );
+      if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+      await issueSession(res, user, 200);
+    } catch (err) {
+      next(err);
     }
+  },
+);
 
-    res.json(result.rows[0]);
+router.get('/me', requireAuth, (req, res) => res.json(req.user));
+
+router.post('/logout', requireAuth, async (req, res, next) => {
+  try {
+    await pool.query('DELETE FROM sessions WHERE token_hash = $1', [req.sessionHash]);
+    res.sendStatus(204);
   } catch (err) {
-    console.error('Auth/me error:', err);
-    res.status(500).json({ error: 'Failed to fetch user' });
+    next(err);
   }
 });
+
+router.post('/verification/send', requireAuth,
+  limitAttempts('send-code-ip', req => req.ip, 25, 900),
+  limitAttempts('send-code-account', req => req.user.id, 1, 60),
+  async (req, res, next) => {
+    if (req.user.is_guest) return res.status(403).json({ error: 'Sign in with an email address to enable email notifications.' });
+    if (req.user.emailVerified) return res.status(400).json({ error: 'Your email is already verified.' });
+
+    const code = randomBytes(16).toString('hex');
+    const hash = codeHash(code);
+    try {
+      await pool.query(
+        `INSERT INTO email_verifications (user_id, code_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '15 minutes')
+         ON CONFLICT (user_id) DO UPDATE SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at`,
+        [req.user.id, hash],
+      );
+    } catch (err) {
+      return next(err);
+    }
+    try {
+      if (await sendVerificationCode(req.user.email, code)) return res.sendStatus(204);
+    } catch (err) {
+      console.error('Verification email delivery failed:', err.code || err.name);
+    }
+    try {
+      await pool.query('DELETE FROM email_verifications WHERE user_id = $1 AND code_hash = $2', [req.user.id, hash]);
+    } catch (err) {
+      return next(err);
+    }
+    res.status(503).json({ error: 'Could not send the verification email. Try again in a minute.' });
+  },
+);
+
+router.post('/verification/confirm', requireAuth,
+  limitAttempts('verify-code-ip', req => req.ip, 30, 900),
+  limitAttempts('verify-code-account', req => req.user.id, 5, 900),
+  async (req, res, next) => {
+    const { code } = req.body || {};
+    if (req.user.is_guest) return res.status(403).json({ error: 'Sign in with an email address to enable email notifications.' });
+    if (typeof code !== 'string' || !/^[0-9a-f]{32}$/i.test(code.trim())) {
+      return res.status(400).json({ error: 'Paste the full verification code from your email.' });
+    }
+    try {
+      const { rows: [user] } = await pool.query(
+        `WITH verified AS (
+           DELETE FROM email_verifications WHERE user_id = $1 AND code_hash = $2 AND expires_at > NOW()
+           RETURNING user_id
+         )
+         UPDATE users SET email_verified_at = NOW() FROM verified WHERE users.id = verified.user_id
+         RETURNING users.id, name, email, is_admin, is_guest, email_verified_at`,
+        [req.user.id, codeHash(code.trim())],
+      );
+      if (!user) return res.status(400).json({ error: 'The code is incorrect or expired. Request a new code if needed.' });
+      res.json(accountDetails(user));
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 module.exports = router;

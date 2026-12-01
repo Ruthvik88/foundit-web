@@ -23,6 +23,9 @@ let activeVerifyItem = null;
 let activityRequest = 0;
 let currentUser = null;
 let debounceTimer = null;
+let listRequest = null;
+let retryAppend = false;
+let pendingAuthAction = null;
 
 // ── DOM Elements ─────────────────────────────────────────────
 const mainView = document.getElementById('main-view');
@@ -44,7 +47,6 @@ const catBtns = document.querySelectorAll('#categoryFilter .cat-btn[data-cat]');
 const searchInput = document.getElementById('searchInput');
 
 const fabBtn = document.getElementById('fabBtn');
-const formOverlay = document.getElementById('formOverlay');
 const formPanel = document.getElementById('formPanel');
 const closePanelBtn = document.getElementById('closePanelBtn');
 const reportForm = document.getElementById('reportForm');
@@ -53,7 +55,6 @@ const imagePreview = document.getElementById('imagePreview');
 const imagePreviewImg = document.getElementById('imagePreviewImg');
 const removeImageBtn = document.getElementById('removeImageBtn');
 
-const itemDialogOverlay = document.getElementById('itemDialogOverlay');
 const itemDialog = document.getElementById('itemDialog');
 const dialogContent = document.getElementById('dialogContent');
 const closeDialogBtn = document.getElementById('closeDialogBtn');
@@ -88,8 +89,13 @@ const successDoneBtn = document.getElementById('successDoneBtn');
 // Auth elements
 const authArea = document.getElementById('authArea');
 const signInBtn = document.getElementById('signInBtn');
-const authOverlay = document.getElementById('authOverlay');
 const authModal = document.getElementById('authModal');
+const emailDialog = document.getElementById('emailDialog');
+const emailVerificationForm = document.getElementById('emailVerificationForm');
+const emailVerificationStatus = document.getElementById('emailVerificationStatus');
+const emailVerificationError = document.getElementById('emailVerificationError');
+const verifyEmailBtn = document.getElementById('verifyEmailBtn');
+const reportError = document.getElementById('reportError');
 const closeAuthBtn = document.getElementById('closeAuthBtn');
 const authTabBtns = document.querySelectorAll('.auth-tab-btn');
 const authTabIndicator = document.querySelector('.auth-tab-indicator');
@@ -97,6 +103,7 @@ const loginForm = document.getElementById('loginForm');
 const registerForm = document.getElementById('registerForm');
 const loginError = document.getElementById('loginError');
 const registerError = document.getElementById('registerError');
+const guestLoginError = document.getElementById('guestLoginError');
 const profileName = document.getElementById('profileName');
 const profileEmail = document.getElementById('profileEmail');
 const profileAvatar = document.getElementById('profileAvatar');
@@ -120,9 +127,11 @@ function escapeHtml(value = '') {
     });
 }
 
-function formatItemDate(date) {
-    const dateObj = new Date(date);
-    return dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+function formatItemDate(date, options = { month: 'short', day: 'numeric' }) {
+    const value = new Date((date || '').slice(0, 10) + 'T00:00:00Z');
+    return Number.isFinite(value.getTime())
+        ? value.toLocaleDateString('en-US', { ...options, timeZone: 'UTC' })
+        : 'Date unavailable';
 }
 
 function getDialogAction(item) {
@@ -166,6 +175,7 @@ function showToast(message, duration = 3000) {
     if (!toast) {
         toast = document.createElement('div');
         toast.className = 'toast';
+        toast.setAttribute('role', 'status');
         document.body.appendChild(toast);
     }
     toast.textContent = message;
@@ -182,15 +192,15 @@ function showToast(message, duration = 3000) {
 
 // ── Auth Helpers ─────────────────────────────────────────────
 function getToken() {
-    return localStorage.getItem('cc_token');
+    return sessionStorage.getItem('cc_token');
 }
 
 function setToken(token) {
-    localStorage.setItem('cc_token', token);
+    sessionStorage.setItem('cc_token', token);
 }
 
 function clearToken() {
-    localStorage.removeItem('cc_token');
+    sessionStorage.removeItem('cc_token');
 }
 
 function authHeaders() {
@@ -246,12 +256,13 @@ function renderProfile() {
                 <path d="M4 4h16v16H4z"></path>
                 <path d="m22 6-10 7L2 6"></path>
             </svg>
-            ${escapeHtml(currentUser.email || 'No email on file')}
+            ${escapeHtml(currentUser.email || 'Temporary guest session')}
         `;
     }
+    verifyEmailBtn.hidden = !currentUser.email || currentUser.emailVerified;
     if (profileAvatar) {
-        profileAvatar.alt = currentUser.name || 'Student profile';
-        profileAvatar.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name || 'Student')}&background=c7d2fe&color=3730a3&size=80`;
+        profileAvatar.textContent = (currentUser.name || 'Student').trim().split(/\s+/)
+            .slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
     }
 
     const profileMemberSince = document.getElementById('profileMemberSince');
@@ -268,6 +279,7 @@ function renderProfile() {
         } else {
             toggle.classList.remove('active');
         }
+        toggle.setAttribute('aria-checked', String(toggle.classList.contains('active')));
     });
 
     // Render Watchlist
@@ -313,29 +325,40 @@ async function checkAuth() {
             headers: authHeaders(),
         });
         if (res.ok) {
-            currentUser = await res.json();
-        } else {
+            const user = await res.json();
+            if (token !== getToken()) return;
+            currentUser = user;
+        } else if (res.status === 401 && token === getToken()) {
             clearToken();
             currentUser = null;
         }
     } catch (_) {
+        if (token !== getToken()) return;
         currentUser = null;
     }
     updateAuthUI();
 }
 
-function requireAuthAction(actionName) {
-    if (!getToken()) {
-        showToast(`Please sign in to ${actionName}`);
-        openAuthModal();
+function requireAuthAction(actionName, resume = null) {
+    if (!currentUser || !getToken()) {
+        pendingAuthAction = resume;
+        openAuthModal(actionName);
         return false;
     }
     return true;
 }
 
+function resumeAuthAction() {
+    const resume = pendingAuthAction;
+    pendingAuthAction = null;
+    resume?.();
+}
+
 function signOut() {
+    const headers = authHeaders();
     clearToken();
     currentUser = null;
+    pendingAuthAction = null;
     activeVerifyItem = null;
     successContactValue.textContent = '';
     emailContactBtn.removeAttribute('href');
@@ -343,41 +366,96 @@ function signOut() {
     showView('main');
     updateAuthUI();
     showToast('Signed out');
+    fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', headers })
+        .then(response => {
+            if (!response.ok && response.status !== 401) throw new Error('Could not revoke session');
+        })
+        .catch(() => showToast('Signed out of this tab. The server could not revoke the session.'));
 }
 
 // ── Auth Modal ───────────────────────────────────────────────
-function openAuthModal() {
-    authOverlay.classList.add('active');
-    authModal.classList.add('active');
+function openDialog(dialog, focusTarget) {
+    dialog.classList.add('active');
+    if (!dialog.open) dialog.showModal();
     document.body.style.overflow = 'hidden';
-    loginError.style.display = 'none';
-    registerError.style.display = 'none';
+    focusTarget?.focus();
 }
 
-function closeAuthModal() {
-    authOverlay.classList.remove('active');
-    authModal.classList.remove('active');
-    document.body.style.overflow = '';
+function closeDialog(dialog) {
+    if (!dialog.open) return;
+    dialog.close();
+    dialog.classList.remove('active');
+    document.body.style.overflow = document.querySelector('dialog[open]') ? 'hidden' : '';
+}
+
+function openAuthModal(actionName) {
+    document.getElementById('authTitle').textContent = typeof actionName === 'string'
+        ? `Sign in to ${actionName}` : 'Sign in to FoundIt';
+    loginError.hidden = true;
+    registerError.hidden = true;
+    guestLoginError.hidden = true;
+    openDialog(authModal, authModal.querySelector('form[style*="flex"] input') || document.getElementById('loginEmail'));
+}
+
+function closeAuthModal(keepAction = false) {
+    closeDialog(authModal);
+    if (!keepAction) pendingAuthAction = null;
     loginForm.reset();
     registerForm.reset();
-    loginError.style.display = 'none';
-    registerError.style.display = 'none';
+    loginError.hidden = true;
+    registerError.hidden = true;
+    guestLoginError.hidden = true;
+}
+
+function openEmailDialog() {
+    emailVerificationError.hidden = true;
+    emailVerificationStatus.textContent = '';
+    emailVerificationForm.reset();
+    openDialog(emailDialog, document.getElementById('sendEmailCodeBtn'));
+}
+
+function closeEmailDialog() {
+    closeDialog(emailDialog);
+}
+
+function completeSignIn(data) {
+    setToken(data.token);
+    currentUser = data.user;
+    closeAuthModal(true);
+    updateAuthUI();
+    if (pendingAuthAction) resumeAuthAction();
+    else document.getElementById('profileTriggerBtn')?.focus();
+}
+
+function recoverSignIn(error, resume) {
+    if (error.status !== 401) return false;
+    clearToken();
+    currentUser = null;
+    updateAuthUI();
+    pendingAuthAction = resume;
+    openAuthModal();
+    return true;
 }
 
 // ── API Calls ────────────────────────────────────────────────
 async function fetchItems(append = false) {
-    try {
-        if (!append) {
-            itemsGrid.style.display = 'none';
-            emptyState.style.display = 'none';
-            loadingState.style.display = 'block';
-            currentOffset = 0;
-        } else {
-            isLoadingMore = true;
-            const loadBtn = document.getElementById('loadMoreBtn');
-            if (loadBtn) loadBtn.textContent = 'Loading...';
-        }
+    clearTimeout(debounceTimer);
+    listRequest?.abort();
+    const request = new AbortController();
+    listRequest = request;
+    const offset = append ? currentOffset + PAGE_SIZE : 0;
+    const loadBtn = document.getElementById('loadMoreBtn');
+    const errorState = document.getElementById('itemsError');
+    const announcement = document.getElementById('itemsAnnouncement');
+    errorState.hidden = true;
+    emptyState.style.display = 'none';
+    loadingState.style.display = append ? 'none' : 'block';
+    itemsGrid.setAttribute('aria-busy', 'true');
+    isLoadingMore = append;
+    loadBtn.disabled = true;
+    if (append) loadBtn.textContent = 'Loading…';
 
+    try {
         const params = new URLSearchParams();
         if (activeTab !== 'all') params.set('type', activeTab);
         if (activeCategory !== 'all') params.set('category', activeCategory);
@@ -386,31 +464,23 @@ async function fetchItems(append = false) {
         params.set('status', activeStatus);
         
         params.set('limit', PAGE_SIZE);
-        params.set('offset', currentOffset);
+        params.set('offset', offset);
 
-        const res = await fetch(`${API_BASE}/api/items?${params.toString()}`);
-        const data = await res.json();
-        console.log('items response', data);
+        const res = await fetch(`${API_BASE}/api/items?${params.toString()}`, { signal: request.signal });
         if (!res.ok) throw new Error('Failed to fetch items');
+        const data = await res.json();
+        if (listRequest !== request || request.signal.aborted) return;
 
         const { items: pageItems, total, hasMore: pageHasMore } = Array.isArray(data)
             ? { items: data, hasMore: false }
             : data ?? {};
-        const hasItemsArray = Array.isArray(pageItems);
-        const apiItems = hasItemsArray ? pageItems : [];
-        hasMore = hasItemsArray && (typeof pageHasMore === 'boolean'
+        if (!Array.isArray(pageItems)) throw new Error('Invalid item response');
+        const mappedItems = pageItems.map(mapItem);
+        hasMore = typeof pageHasMore === 'boolean'
             ? pageHasMore
-            : Number.isFinite(total) && currentOffset + apiItems.length < total);
-
-        const mappedItems = apiItems.map(mapItem);
-
-        if (append) {
-            items = [...items, ...mappedItems];
-        } else {
-            items = mappedItems;
-        }
-
-        loadingState.style.display = 'none';
+            : Number.isFinite(total) && offset + pageItems.length < total;
+        currentOffset = offset;
+        items = append ? [...items, ...mappedItems] : mappedItems;
         
         const statsSection = document.querySelector('.stats-section');
         if (statsSection) {
@@ -418,28 +488,45 @@ async function fetchItems(append = false) {
         }
 
         renderItems();
-        
-        const loadBtn = document.getElementById('loadMoreBtn');
-        if (loadBtn) {
-            if (hasMore) {
-                loadBtn.style.display = 'inline-block';
-                loadBtn.textContent = 'Load more';
-            } else {
-                loadBtn.style.display = 'none';
-            }
+        loadBtn.style.display = hasMore ? 'inline-block' : 'none';
+        announcement.textContent = items.length ? `${items.length} reports shown.` : 'No matching reports.';
+    } catch {
+        if (listRequest !== request || request.signal.aborted) return;
+        retryAppend = append;
+        loadBtn.style.display = 'none';
+        document.getElementById('itemsErrorMessage').textContent = append
+            ? 'Could not load more reports. Try again.'
+            : 'Could not load reports for these filters. Try again.';
+        errorState.hidden = false;
+    } finally {
+        if (listRequest === request && !request.signal.aborted) {
+            listRequest = null;
+            loadingState.style.display = 'none';
+            itemsGrid.setAttribute('aria-busy', 'false');
+            loadBtn.disabled = false;
+            loadBtn.textContent = 'Load more';
+            isLoadingMore = false;
         }
-        isLoadingMore = false;
-    } catch (err) {
-        console.error('Fetch items error:', err);
-        loadingState.style.display = 'none';
-        if (!append) items = [];
-        renderItems();
-        showToast('Failed to load items. Is the server running?');
-        isLoadingMore = false;
-        
-        const loadBtn = document.getElementById('loadMoreBtn');
-        if (loadBtn) loadBtn.textContent = 'Load more';
     }
+}
+
+function scheduleReportSearch() {
+    listRequest?.abort();
+    document.getElementById('loadMoreBtn').disabled = true;
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => fetchItems(), 300);
+}
+
+async function readResponse(response, fallback) {
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+        throw Object.assign(new Error(data?.error || fallback), {
+            status: response.status, code: data?.code, field: data?.field,
+        });
+    }
+    if (data === null) throw new Error(fallback);
+    return data;
 }
 
 async function createItem(formData) {
@@ -449,12 +536,7 @@ async function createItem(formData) {
         body: formData,
     });
 
-    if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to create item');
-    }
-
-    return res.json();
+    return readResponse(res, 'Could not submit the report. Try again.');
 }
 
 async function claimItem(itemId, answer) {
@@ -467,19 +549,16 @@ async function claimItem(itemId, answer) {
         body: JSON.stringify({ answer }),
     });
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Claim failed');
-    return data;
+    return readResponse(res, 'Could not submit the claim. Try again.');
 }
 
-async function readApi(path, method = 'GET') {
+async function readApi(path, method = 'GET', body) {
     const response = await fetch(`${API_BASE}/api/${path}`, {
         method,
-        headers: authHeaders(),
+        headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Could not complete this request.');
-    return data;
+    return readResponse(response, 'Could not complete this request. Try again.');
 }
 
 function renderClaims(list, claims, incoming) {
@@ -492,6 +571,9 @@ function renderClaims(list, claims, incoming) {
         const contact = incoming ? claim.claimed_by_email : claim.contact_info;
         const status = pending ? 'Ready for handoff' : claim.status === 'returned' ? 'Returned' : 'Closed';
         const contactName = incoming ? claim.claimed_by_name : claim.contact_name;
+        const handoffNote = incoming && !contact
+            ? 'The claimant can reach you using the contact details on your report.'
+            : `Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.`;
         return `
             <article class="notification-card">
                 <div class="notif-content">
@@ -499,7 +581,7 @@ function renderClaims(list, claims, incoming) {
                         <h4>${escapeHtml(claim.title)}</h4>
                         <span class="notif-time">${status}</span>
                     </div>
-                    ${pending ? `<p>Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.</p>` : ''}
+                    ${pending ? `<p>${handoffNote}</p>` : ''}
                     ${pending && contact ? `<p>Contact: ${escapeHtml(contact)}</p>` : ''}
                     ${pending && incoming ? `<button type="button" class="notif-action-btn primary"
                         data-return-item="${escapeHtml(claim.id)}">Mark as returned</button>` : ''}
@@ -562,13 +644,14 @@ async function confirmReturn(button) {
 
 // ── Initialize ───────────────────────────────────────────────
 async function init() {
+    localStorage.removeItem('cc_token'); // Clear sessions issued by the previous release.
     if (localStorage.getItem('cc_pref_darkmode') === 'true') {
         document.documentElement.setAttribute('data-theme', 'dark');
     }
-    await checkAuth();
     setupEventListeners();
     fetchItems();
     updateStats();
+    await checkAuth();
 }
 
 // ── Render Logic ─────────────────────────────────────────────
@@ -647,6 +730,29 @@ async function updateStats() {
 
 // ── Event Listeners ──────────────────────────────────────────
 function setupEventListeners() {
+    const filterButtons = document.querySelectorAll('.tab-btn[data-tab], .cat-btn[data-cat], .cat-btn[data-status], .auth-tab-btn');
+    function selectButton(buttons, selected) {
+        buttons.forEach(button => {
+            const active = selected ? button === selected : button.classList.contains('active');
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
+    }
+    selectButton(filterButtons);
+    for (const [dialog, close] of [
+        [formPanel, closePanel], [itemDialog, closeItemDialog],
+        [authModal, closeAuthModal], [emailDialog, closeEmailDialog],
+    ]) {
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            close();
+        });
+        dialog.addEventListener('click', event => {
+            if (event.target !== dialog) return;
+            const { left, top, right, bottom } = dialog.getBoundingClientRect();
+            if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+        });
+    }
     // Navigation Links
     const navLinks = document.querySelectorAll('.nav-link[data-nav]');
     navLinks.forEach(link => {
@@ -666,19 +772,14 @@ function setupEventListeners() {
     if (navReportBtn) {
         navReportBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            if (!requireAuthAction('report an item')) return;
-            formOverlay.classList.add('active');
-            formPanel.classList.add('active');
-            document.body.classList.add('panel-open');
-            document.body.style.overflow = 'hidden';
+            openPanel();
         });
     }
 
     // Tabs
     tabBtns.forEach((btn) => {
         btn.addEventListener('click', () => {
-            tabBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            selectButton(tabBtns, btn);
             activeTab = btn.dataset.tab;
 
             // The sliding indicator only exists in older layouts — guard it.
@@ -707,6 +808,7 @@ function setupEventListeners() {
             }
             
             localStorage.setItem(`cc_pref_${prefName}`, isNowActive);
+            toggle.setAttribute('aria-checked', String(isNowActive));
             
             if (prefName === 'darkmode') {
                 if (isNowActive) {
@@ -721,8 +823,7 @@ function setupEventListeners() {
     // Categories
     catBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-            catBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            selectButton(catBtns, btn);
             activeCategory = btn.dataset.cat;
             fetchItems(); // Re-fetch from API with new filter
         });
@@ -731,15 +832,7 @@ function setupEventListeners() {
     // Search with debounce (300ms)
     searchInput.addEventListener('input', (e) => {
         searchQuery = e.target.value;
-        if (!searchQuery.trim()) {
-            activeLocation = '';
-            const locInput = document.getElementById('locationFilter');
-            if (locInput) locInput.value = '';
-        }
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-            fetchItems();
-        }, 300);
+        scheduleReportSearch();
     });
 
     // Location Filter with debounce (300ms)
@@ -747,10 +840,7 @@ function setupEventListeners() {
     if (locationFilter) {
         locationFilter.addEventListener('input', (e) => {
             activeLocation = e.target.value;
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => {
-                fetchItems();
-            }, 300);
+            scheduleReportSearch();
         });
     }
 
@@ -759,8 +849,7 @@ function setupEventListeners() {
     if (statusBtns.length > 0) {
         statusBtns.forEach(btn => {
             btn.addEventListener('click', () => {
-                statusBtns.forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
+                selectButton(statusBtns, btn);
                 activeStatus = btn.dataset.status;
                 fetchItems();
             });
@@ -772,40 +861,24 @@ function setupEventListeners() {
     if (loadMoreBtn) {
         loadMoreBtn.addEventListener('click', () => {
             if (hasMore && !isLoadingMore) {
-                currentOffset += PAGE_SIZE;
                 fetchItems(true);
             }
         });
     }
+    document.getElementById('retryItemsBtn').addEventListener('click', () => fetchItems(retryAppend));
 
 
     // Form Panel — require auth
-    fabBtn.addEventListener('click', () => {
-        if (!requireAuthAction('report an item')) return;
-        formOverlay.classList.add('active');
-        formPanel.classList.add('active');
-        document.body.classList.add('panel-open');
-        document.body.style.overflow = 'hidden'; 
-    });
+    fabBtn.addEventListener('click', openPanel);
     closePanelBtn.addEventListener('click', closePanel);
-    formOverlay.addEventListener('click', closePanel);
     itemImageInput.addEventListener('change', handleImageSelection);
     removeImageBtn.addEventListener('click', clearSelectedImage);
 
     // Detail Dialog
     closeDialogBtn.addEventListener('click', closeItemDialog);
-    itemDialogOverlay.addEventListener('click', closeItemDialog);
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-            closePanel();
-            closeItemDialog();
-            closeAuthModal();
-        }
-    });
     dialogContent.addEventListener('click', (event) => {
         const actionButton = event.target.closest('[data-dialog-action]');
         if (!actionButton) return;
-        if (!requireAuthAction('claim this item')) return;
         initiateVerification(dialogItem);
     });
 
@@ -827,11 +900,19 @@ function setupEventListeners() {
     reportForm.addEventListener('submit', async (e) => {
         e.preventDefault();
 
-        if (!requireAuthAction('submit a report')) return;
+        const resume = () => reportForm.requestSubmit();
+        if (!requireAuthAction('submit a report', resume)) return;
 
         const submitBtn = reportForm.querySelector('.submit-btn');
+        if (submitBtn.disabled) return;
+        reportError.hidden = true;
+        reportForm.querySelectorAll('[aria-describedby="reportError"]').forEach(field => {
+            field.removeAttribute('aria-describedby');
+            field.removeAttribute('aria-invalid');
+        });
         submitBtn.disabled = true;
         submitBtn.textContent = 'Submitting...';
+        const token = getToken();
 
         try {
             const formData = new FormData();
@@ -854,6 +935,7 @@ function setupEventListeners() {
             }
 
             const newApiItem = await createItem(formData);
+            if (token !== getToken()) return;
             const newItem = mapItem(newApiItem);
 
             // Switch to the tab of the submitted item
@@ -871,8 +953,18 @@ function setupEventListeners() {
             updateStats();
             if (newItem.type === 'lost') openItemDialog(newItem);
         } catch (err) {
-            console.error('Submit error:', err);
-            showToast(err.message || 'Failed to submit report');
+            if (token !== getToken()) return;
+            if (recoverSignIn(err, resume)) return;
+            reportError.textContent = err instanceof TypeError
+                ? 'Could not reach FoundIt. Your report is still here. Try again.'
+                : err.message || 'Could not submit the report. Try again.';
+            reportError.hidden = false;
+            const field = document.getElementById(err.field === 'reportType' ? 'typeLost' : err.field);
+            if (field && reportForm.contains(field)) {
+                field.setAttribute('aria-invalid', 'true');
+                field.setAttribute('aria-describedby', 'reportError');
+                field.focus();
+            }
         } finally {
             submitBtn.disabled = false;
             submitBtn.textContent = 'Submit Report';
@@ -880,14 +972,54 @@ function setupEventListeners() {
     });
 
     // Auth Modal Events
-    closeAuthBtn.addEventListener('click', closeAuthModal);
-    authOverlay.addEventListener('click', closeAuthModal);
+    closeAuthBtn.addEventListener('click', () => closeAuthModal());
+    verifyEmailBtn.addEventListener('click', openEmailDialog);
+    document.getElementById('closeEmailDialogBtn').addEventListener('click', closeEmailDialog);
+    const sendCodeBtn = document.getElementById('sendEmailCodeBtn');
+    sendCodeBtn.addEventListener('click', async () => {
+        sendCodeBtn.disabled = true;
+        emailVerificationError.hidden = true;
+        emailVerificationStatus.textContent = 'Sending code…';
+        try {
+            await readApi('auth/verification/send', 'POST');
+            emailVerificationStatus.textContent = 'Code sent. Check your inbox.';
+            if (emailDialog.open) document.getElementById('emailCode').focus();
+        } catch (err) {
+            emailVerificationStatus.textContent = '';
+            emailVerificationError.textContent = err.message;
+            emailVerificationError.hidden = false;
+        } finally {
+            sendCodeBtn.disabled = false;
+        }
+    });
+    emailVerificationForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const submit = emailVerificationForm.querySelector('[type="submit"]');
+        submit.disabled = true;
+        emailVerificationError.hidden = true;
+        const token = getToken();
+        try {
+            const user = await readApi('auth/verification/confirm', 'POST', {
+                code: document.getElementById('emailCode').value,
+            });
+            if (token !== getToken()) return;
+            currentUser = user;
+            closeEmailDialog();
+            renderProfile();
+            document.getElementById('editProfileBtn').focus();
+            showToast('Email verified for claim notifications');
+        } catch (err) {
+            emailVerificationError.textContent = err.message;
+            emailVerificationError.hidden = false;
+        } finally {
+            submit.disabled = false;
+        }
+    });
 
     // Auth Tabs
     authTabBtns.forEach((btn) => {
         btn.addEventListener('click', () => {
-            authTabBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            selectButton(authTabBtns, btn);
             const tab = btn.dataset.authTab;
 
             if (tab === 'login') {
@@ -899,80 +1031,55 @@ function setupEventListeners() {
                 registerForm.style.display = 'flex';
                 authTabIndicator.style.transform = 'translateX(100%)';
             }
-            loginError.style.display = 'none';
-            registerError.style.display = 'none';
+            loginError.hidden = true;
+            registerError.hidden = true;
         });
     });
 
-    // Login Form
-    loginForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        loginError.style.display = 'none';
-        const btn = loginForm.querySelector('.submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Signing in...';
+    let signingIn = false;
+    async function submitAuth(button, error, label, path, body) {
+        if (signingIn) return;
+        signingIn = true;
+        loginError.hidden = true;
+        registerError.hidden = true;
+        guestLoginError.hidden = true;
+        const originalLabel = button.textContent;
+        button.disabled = true;
+        button.textContent = label;
 
         try {
-            const res = await fetch(`${API_BASE}/api/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: document.getElementById('loginEmail').value,
-                    password: document.getElementById('loginPassword').value,
-                }),
-            });
-
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Login failed');
-
-            setToken(data.token);
-            currentUser = data.user;
-            updateAuthUI();
-            closeAuthModal();
-            showToast(`Welcome back, ${data.user.name}!`);
+            const data = await readApi(path, 'POST', body);
+            if (authModal.open) completeSignIn(data);
         } catch (err) {
-            loginError.textContent = err.message;
-            loginError.style.display = 'block';
+            error.textContent = err instanceof TypeError ? 'Could not reach FoundIt. Try again.' : err.message;
+            error.hidden = false;
         } finally {
-            btn.disabled = false;
-            btn.textContent = 'Sign In';
+            signingIn = false;
+            button.disabled = false;
+            button.textContent = originalLabel;
         }
+    }
+
+    const guestLoginBtn = document.getElementById('guestLoginBtn');
+    guestLoginBtn.addEventListener('click', () => {
+        submitAuth(guestLoginBtn, guestLoginError, 'Starting guest session…', 'auth/guest');
     });
 
-    // Register Form
-    registerForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        registerError.style.display = 'none';
-        const btn = registerForm.querySelector('.submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Creating account...';
+    loginForm.addEventListener('submit', event => {
+        event.preventDefault();
+        submitAuth(loginForm.querySelector('.submit-btn'), loginError, 'Signing in…', 'auth/login', {
+            email: document.getElementById('loginEmail').value,
+            password: document.getElementById('loginPassword').value,
+        });
+    });
 
-        try {
-            const res = await fetch(`${API_BASE}/api/auth/register`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: document.getElementById('registerName').value,
-                    email: document.getElementById('registerEmail').value,
-                    password: document.getElementById('registerPassword').value,
-                }),
-            });
-
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Registration failed');
-
-            setToken(data.token);
-            currentUser = data.user;
-            updateAuthUI();
-            closeAuthModal();
-            showToast(`Welcome, ${data.user.name}!`);
-        } catch (err) {
-            registerError.textContent = err.message;
-            registerError.style.display = 'block';
-        } finally {
-            btn.disabled = false;
-            btn.textContent = 'Create Account';
-        }
+    registerForm.addEventListener('submit', event => {
+        event.preventDefault();
+        submitAuth(registerForm.querySelector('.submit-btn'), registerError, 'Creating account…', 'auth/register', {
+            name: document.getElementById('registerName').value,
+            email: document.getElementById('registerEmail').value,
+            password: document.getElementById('registerPassword').value,
+        });
     });
 
     // Sign in button (initial)
@@ -996,16 +1103,20 @@ function handleImageSelection(event) {
         return;
     }
 
-    if (!file.type.startsWith('image/')) {
-        alert('Please choose an image file.');
+    if ((file.type && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+        || file.size > 5 * 1024 * 1024) {
         clearSelectedImage();
+        reportError.textContent = 'Choose a JPEG, PNG, or WebP photo no larger than 5 MB.';
+        reportError.hidden = false;
         return;
     }
 
+    reportError.hidden = true;
     selectedImageFile = file;
 
     const reader = new FileReader();
     reader.addEventListener('load', () => {
+        if (selectedImageFile !== file) return;
         imagePreviewImg.src = reader.result;
         imagePreview.hidden = false;
     });
@@ -1027,7 +1138,7 @@ function openItemDialog(item) {
     const available = item.status === 'active' && new Date(item.expiresAt) > new Date();
     const showSuggestions = ownReport && item.type === 'lost' && available;
     const action = getDialogAction(item);
-    const dateStr = new Date(item.date).toLocaleDateString('en-US', {
+    const dateStr = formatItemDate(item.date, {
         weekday: 'short',
         month: 'short',
         day: 'numeric',
@@ -1081,10 +1192,7 @@ function openItemDialog(item) {
         </section>` : ''}
     `;
 
-    itemDialogOverlay.classList.add('active');
-    itemDialog.classList.add('active');
-    document.body.style.overflow = 'hidden';
-    closeDialogBtn.focus();
+    openDialog(itemDialog, closeDialogBtn);
     if (showSuggestions) loadSuggestions(item.id, dialogContent.querySelector('#suggestedMatches'));
 }
 
@@ -1111,13 +1219,9 @@ async function loadSuggestions(itemId, list) {
 }
 
 function closeItemDialog() {
-    if (!itemDialog.classList.contains('active')) return;
-
     activeDialogItemId = null;
     dialogItem = null;
-    itemDialogOverlay.classList.remove('active');
-    itemDialog.classList.remove('active');
-    document.body.style.overflow = formPanel.classList.contains('active') ? 'hidden' : '';
+    closeDialog(itemDialog);
 }
 
 // ── Views ────────────────────────────────────────────────────
@@ -1134,7 +1238,7 @@ function showView(viewName) {
             : viewName === 'activity'
                 ? 'view activity'
                 : 'review claims';
-        if (!requireAuthAction(actionName)) return;
+        if (!requireAuthAction(actionName, () => showView(viewName))) return;
     }
 
     if (viewName === 'verification' && !activeVerifyItem) return;
@@ -1212,7 +1316,7 @@ function populateVerification(item) {
 
     if (verifyItemCategory) verifyItemCategory.textContent = item.category;
     if (verifyItemDate) {
-        verifyItemDate.textContent = new Date(item.date).toLocaleDateString('en-US', {
+        verifyItemDate.textContent = formatItemDate(item.date, {
             month: 'short',
             day: 'numeric',
             year: 'numeric'
@@ -1227,6 +1331,7 @@ function populateVerification(item) {
 
 function initiateVerification(item) {
     if (!item) return;
+    if (!requireAuthAction('claim this item', () => initiateVerification(item))) return;
 
     activeVerifyItem = item;
     populateVerification(item);
@@ -1237,7 +1342,7 @@ function initiateVerification(item) {
 
 async function submitVerification() {
     const item = activeVerifyItem;
-    if (!item || submitVerifyBtn.disabled || !requireAuthAction('verify this claim')) return;
+    if (!item || submitVerifyBtn.disabled || !requireAuthAction('verify this claim', submitVerification)) return;
 
     const userAnswer = verifyAnswerInput.value.trim();
     if (!userAnswer) {
@@ -1278,6 +1383,7 @@ async function submitVerification() {
         showView('success');
     } catch (err) {
         if (token !== getToken() || activeVerifyItem !== item) return;
+        if (recoverSignIn(err, submitVerification)) return;
         verifyAnswerInput.classList.remove('input-success', 'input-error');
         void verifyAnswerInput.offsetWidth; // Force reflow
         verifyAnswerInput.classList.add('input-error');
@@ -1292,17 +1398,14 @@ async function submitVerification() {
 
 // ── Panel ────────────────────────────────────────────────────
 function openPanel() {
-    formOverlay.classList.add('active');
-    formPanel.classList.add('active');
+    if (!requireAuthAction('report an item', openPanel)) return;
+    openDialog(formPanel, document.getElementById('itemName'));
     document.body.classList.add('panel-open');
-    document.body.style.overflow = 'hidden';
 }
 
 function closePanel() {
-    formOverlay.classList.remove('active');
-    formPanel.classList.remove('active');
+    closeDialog(formPanel);
     document.body.classList.remove('panel-open');
-    document.body.style.overflow = '';
 }
 
 // ── Run ──────────────────────────────────────────────────────
@@ -1312,9 +1415,12 @@ function initFrontendFeatures() {
     // 1. Main "Filters" button toggles the advanced (location/status) filter row.
     const mainFilterBtn = document.querySelector('#main-view .filter-controls > .filter-btn');
     if (mainFilterBtn) {
+        const advancedFilters = document.querySelector('#main-view .advanced-filters');
+        mainFilterBtn.setAttribute('aria-expanded', String(!advancedFilters.hidden));
+        mainFilterBtn.setAttribute('aria-controls', advancedFilters.id);
         mainFilterBtn.addEventListener('click', () => {
-            const adv = document.querySelector('#main-view .advanced-filters');
-            if (adv) adv.style.display = adv.style.display === 'none' ? 'flex' : 'none';
+            advancedFilters.hidden = !advancedFilters.hidden;
+            mainFilterBtn.setAttribute('aria-expanded', String(!advancedFilters.hidden));
         });
     }
 
@@ -1370,15 +1476,6 @@ function initFrontendFeatures() {
         document.getElementById('saveProfileBtn').addEventListener('click', () => {
             if (currentUser) {
                 currentUser.name = document.getElementById('editProfileNameInput').value;
-                // Update local storage payload mock (client side only)
-                let tokenStr = localStorage.getItem('cc_token');
-                if (tokenStr) {
-                    try {
-                        const token = JSON.parse(atob(tokenStr));
-                        token.name = currentUser.name;
-                        localStorage.setItem('cc_token', btoa(JSON.stringify(token)));
-                    } catch(e) {}
-                }
                 renderProfile();
             }
             editProfileForm.style.display = 'none';
@@ -1387,32 +1484,23 @@ function initFrontendFeatures() {
     }
 
 
-    // 10. Sort Form Questions
+    // Keep the report labels specific to the selected type.
     const reportTypeRadios = document.querySelectorAll('input[name="reportType"]');
     reportTypeRadios.forEach(radio => {
         radio.addEventListener('change', () => {
             const isLost = document.querySelector('input[name="reportType"]:checked').value === 'lost';
-            
-            // Adjust order via CSS order and flex direction
-            document.getElementById('itemNameGroup').style.order = 1;
-            document.getElementById('itemCategoryRowGroup').style.order = 2;
-            document.getElementById('itemDescGroup').style.order = 3;
-            document.getElementById('itemLocationGroup').style.order = 4;
-            
-            // Reorder Date based on type
             const dateLabel = document.getElementById('itemDateLabel');
             const locLabel = document.getElementById('itemLocationLabel');
             const vQ = document.getElementById('verificationQuestion');
-            
             if (isLost) {
-                // itemDate is in row with category, so it stays ordered with category
                 locLabel.textContent = 'Where did you lose it?';
                 dateLabel.textContent = 'When?';
                 vQ.placeholder = 'e.g. What color is the case? What stickers are on it?';
             } else {
                 locLabel.textContent = 'Where did you find it?';
                 dateLabel.textContent = 'When did you find it?';
-              vQ.placeholder = "e.g. What brand is it? What's the serial number area like?"            }
+                vQ.placeholder = 'e.g., What small mark is on the case?';
+            }
         });
     });
 }

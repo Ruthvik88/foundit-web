@@ -7,19 +7,20 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed": "node scripts/seed-demo.js",
-    "test:api": "node scripts/smoke-test.js",
-    "postinstall": "npm rebuild bcrypt --build-from-source"
+    "test:api": "node scripts/smoke-test.js"
   },
+  "engines": { "node": "24.x" },
+  "overrides": { "body-parser": "^1.20.9", "proxy-addr": "^2.0.8" },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.5.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.1",
-    "jsonwebtoken": "^9.0.2",
-    "multer": "^1.4.5-lts.1",
-    "nodemailer": "^6.9.16",
-    "pg": "^8.13.1"
+    "express": "^4.22.3",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.2",
+    "pg": "^8.13.1",
+    "sharp": "^0.35.6"
   },
   "keywords": [
     "lost-and-found",
