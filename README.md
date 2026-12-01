@@ -15,7 +15,7 @@
 - **Suggested matches** — recent found reports ranked by title, category, and location
 - **Email notifications** when an item is claimed
 - **Image uploads** via Cloudinary
-- **Revocable sessions** with bcrypt password hashing and verified campus participation
+- **Guest and account sign-in** with revocable sessions and bcrypt password hashing for accounts
 - **Auto-expiry** — items expire after 30 days
 
 ---
@@ -28,7 +28,7 @@ campusclaim/
 │   ├── server.js           # Express entry point
 │   ├── db.js               # PostgreSQL Pool
 │   ├── middleware/
-│   │   └── auth.js         # Session and campus eligibility checks
+│   │   └── auth.js         # Account and guest sessions
 │   ├── routes/
 │   │   ├── auth.js         # /api/auth/*
 │   │   ├── items.js        # /api/items/*
@@ -58,7 +58,7 @@ campusclaim/
 - **Node.js** 24 LTS
 - **PostgreSQL** 14+ running locally
 - (Optional) Cloudinary account for image uploads
-- SMTP, Gmail, or SendGrid for production verification email
+- Optional SMTP, Gmail, or SendGrid for claim notifications
 
 ### 1. Clone & Install
 
@@ -75,11 +75,12 @@ psql -d campusclaim -f schema.sql
 psql -d campusclaim -f seed.sql
 ```
 
-For an existing database, apply both migrations in order using the backend database role:
+For an existing database, apply any pending migrations in order using the backend database role:
 
 ```bash
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/001-campus-pilot.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/002-phase-one.sql
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/003-guest-access.sql
 ```
 
 ### 3. Configure Environment
@@ -93,22 +94,18 @@ At minimum, set:
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `CAMPUS_EMAIL_DOMAINS` | Production | Comma-separated eligible campus email domains |
-| `CAMPUS_EMAIL_EXCEPTIONS` | | Comma-separated staff email addresses allowed outside the domains |
-| `EMAIL_VERIFICATION_SECRET` | Production | Long random secret used to protect email codes |
 | `DATABASE_CA_CERT` | | Trusted database CA in PEM format if the remote certificate uses a private CA |
 | `PORT` | | Server port (default: 3000) |
 | `CLIENT_URL` | | Frontend origin for CORS |
 | `CLOUDINARY_CLOUD_NAME` | | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | | Cloudinary API secret |
-| `EMAIL_USER` | | Gmail address |
+| `EMAIL_USER` | | Gmail address and email sender |
 | `EMAIL_PASS` | | Gmail App Password |
 | `SENDGRID_API_KEY` | | SendGrid API key (overrides Gmail) |
 | `SMTP_URL` | | SMTP URL (overrides SendGrid and Gmail) |
-| `EMAIL_FROM` | Production | Sender address verified by your email provider |
 
-Public browsing works without an account. Production posting and claiming require a verified email from the configured policy. An existing eligible account can sign in and request a code when it first posts or claims. Local development permits posting and claiming without email verification when both campus policy fields are empty. Set them with a test mail transport to exercise verification locally.
+Public browsing works without an account. Choose **Continue as guest** to post or claim without an email address or password. Guest access lasts up to eight hours in that browser tab. Use an account if you need to return later to manage reports. For optional claim notifications, account holders can choose **Verify email for notifications** in their profile. Gmail uses `EMAIL_USER` and `EMAIL_PASS`.
 
 ### 4. Start the Backend
 
@@ -136,7 +133,7 @@ UPDATE users SET is_admin = TRUE WHERE email = 'moderator@example.edu';
 
 The moderator can then sign in at `admin.html` or `/admin` on Vercel. To revoke access, set `is_admin` to `FALSE`. Remove the old `ADMIN_KEY` from your deployment configuration. Rotate any real Cloudinary or email credentials previously committed to the repository.
 
-To run the API smoke script against a disposable local database, leave the campus policy fields empty and set `SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` to a test moderator account. Run `npm run test:api` from `backend`. The script creates and deletes test listings. Set `SMOKE_CLOUDINARY=true` only when using a test Cloudinary account for an actual upload.
+To run the API smoke script against a disposable local database, set `SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` to a test moderator account. Run `npm run test:api` from `backend`. The script creates and deletes test listings. Set `SMOKE_CLOUDINARY=true` only when using a test Cloudinary account for an actual upload.
 
 ---
 
@@ -148,10 +145,11 @@ To run the API smoke script against a disposable local database, leave the campu
 |---|---|---|---|
 | POST | `/api/auth/register` | No | Create account → `{ token, user }` |
 | POST | `/api/auth/login` | No | Sign in → `{ token, user }` |
+| POST | `/api/auth/guest` | No | Start a guest session → `{ token, user }` |
 | GET | `/api/auth/me` | Session | Get current user and verification status |
 | POST | `/api/auth/logout` | Session | Revoke the current session |
-| POST | `/api/auth/verification/send` | Session | Send an 8-digit campus email code |
-| POST | `/api/auth/verification/confirm` | Session | Verify the submitted code |
+| POST | `/api/auth/verification/send` | Account session | Send an optional email verification code |
+| POST | `/api/auth/verification/confirm` | Account session | Enable email notifications by confirming a code |
 
 ### Items
 
@@ -160,9 +158,9 @@ To run the API smoke script against a disposable local database, leave the campu
 | GET | `/api/items` | No | List items (query: `type`, `category`, `q`, `status`) |
 | GET | `/api/items/stats` | No | Active reports and confirmed returns |
 | GET | `/api/items/:id` | No | Get single item |
-| POST | `/api/items` | Verified campus session | Create item (multipart/form-data with optional `image`) |
+| POST | `/api/items` | Account or guest session | Create item (multipart/form-data with optional `image`) |
 | GET | `/api/items/:id/suggestions` | Reporter | Recent found reports similar to the user's lost report |
-| PATCH | `/api/items/:id/claim` | Verified campus session | Verify answer, claim item, and get reporter contact details |
+| PATCH | `/api/items/:id/claim` | Account or guest session | Verify answer, claim item, and get reporter contact details |
 | PATCH | `/api/items/:id/return` | Reporter | Confirm the handoff |
 | PATCH | `/api/items/:id/expire` | Admin | Close an active report |
 | DELETE | `/api/items/:id` | Admin | Remove a report |
@@ -197,9 +195,9 @@ Use the repository root so the Render service has access to both `backend/` and 
 
 In Supabase, open the intended active project and choose **Connect → Session pooler**. Set the connection string and database password as `DATABASE_URL` on Render. Keep the host, port, and username together as displayed, and URL-encode reserved characters in the password. Remote PostgreSQL connections require certificate validation. Set `DATABASE_CA_CERT` if the host uses a private CA. Use the database owner or a backend role with matching table access and RLS privileges. Let Render provide `PORT`.
 
-For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database, then schedule a short posting/claiming maintenance window around the cutover. Apply `backend/migrations/001-campus-pilot.sql` followed by `backend/migrations/002-phase-one.sql` before releasing the matching backend and frontend. The second migration replaces the plaintext answer column with hashes. Earlier backend builds expect that column, and existing JWT sessions will require users to sign in again after the cutover.
+For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database, then schedule a short posting/claiming maintenance window around the cutover. Apply any pending migrations in order: `001-campus-pilot.sql`, `002-phase-one.sql`, then `003-guest-access.sql`. Migration 002 replaces the plaintext answer column with hashes. Earlier backend builds expect that column, and existing JWT sessions will require users to sign in again after that cutover. Migration 003 enables guest identities and preserves existing accounts and reports.
 
-Set the campus domains, email sender and transport, and verification secret on Render before release. Use `CLIENT_URL=https://foundit-web-murex.vercel.app` for the current split deployment. Rotate any still-active secrets that appeared in Git history. Verify read-only endpoints first, then register and verify a test account on the configured campus before accepting live reports.
+Use `CLIENT_URL=https://foundit-web-murex.vercel.app` for the current split deployment. Sign-in, reporting, and claiming work independently of email settings. Keep the existing `EMAIL_USER` and `EMAIL_PASS` settings for optional Gmail delivery on a host that supports outbound Gmail SMTP. Rotate any still-active secrets that appeared in Git history. Verify read-only endpoints first, then start a guest session and submit a test report.
 
 The Render URL serves the board at `/`, moderation at `/admin`, and the API at `/api`. For a custom frontend or custom domain, set `CLIENT_URL` to its HTTPS origin. Verify `/api/health` and `/api/items?limit=1` after deploy. The second endpoint confirms that the app can query the listings table.
 
@@ -211,8 +209,6 @@ The Render URL serves the board at `/`, moderation at `/admin`, and the API at `
 4. Connect your GitHub repo
 5. Set environment variables in the Railway dashboard:
    - `DATABASE_URL` — provided automatically by the Postgres plugin
-   - `EMAIL_VERIFICATION_SECRET` — generate a long random string
-   - `CAMPUS_EMAIL_DOMAINS` — allow the campus domains participating in the pilot
    - `CLIENT_URL` — your Vercel frontend URL
    - Cloudinary & email vars as needed
 6. Railway will auto-detect `railway.json` and deploy

@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const pool = require('../db');
-const { requireAuth, requireAdmin, requireCampusParticipation } = require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { limitAttempts } = require('../middleware/rate-limit');
 const { uploadImage } = require('../services/cloudinary');
 const { prepareImage } = require('../services/images');
@@ -167,7 +167,8 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST /api/items
-router.post('/', requireAuth, requireCampusParticipation,
+router.post('/', requireAuth,
+  limitAttempts('report-ip', req => req.ip, 40, 3600),
   limitAttempts('report-account', req => req.user.id, 15, 3600),
   upload.single('image'), async (req, res) => {
   try {
@@ -262,8 +263,9 @@ router.post('/', requireAuth, requireCampusParticipation,
 });
 
 // PATCH /api/items/:id/claim
-router.patch('/:id/claim', requireAuth, requireCampusParticipation,
+router.patch('/:id/claim', requireAuth,
   limitAttempts('claim-ip', req => req.ip, 120, 900),
+  limitAttempts('claim-item-ip', req => `${req.ip}:${req.params.id.toLowerCase()}`, 10, 900),
   limitAttempts('claim-account', req => req.user.id, 20, 900),
   limitAttempts('claim-item', req => `${req.user.id}:${req.params.id.toLowerCase()}`, 5, 900),
   async (req, res) => {

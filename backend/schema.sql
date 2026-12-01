@@ -14,11 +14,16 @@ AS $$ SELECT answer_hash = crypt(encode(digest(lower(btrim(answer)), 'sha256'), 
 CREATE TABLE users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
-  email TEXT UNIQUE NOT NULL,
-  password_hash TEXT NOT NULL,
+  email TEXT UNIQUE,
+  password_hash TEXT,
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  is_guest BOOLEAN NOT NULL DEFAULT FALSE,
   email_verified_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  CONSTRAINT users_credentials_check CHECK (
+    (is_guest AND email IS NULL AND password_hash IS NULL AND email_verified_at IS NULL AND NOT is_admin)
+    OR (NOT is_guest AND email IS NOT NULL AND password_hash IS NOT NULL)
+  )
 );
 
 CREATE TABLE items (

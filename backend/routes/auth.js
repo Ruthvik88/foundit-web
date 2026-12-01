@@ -1,23 +1,22 @@
-const { createHmac, randomInt } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
 const {
-  accountDetails, createSession, isCampusEmail, requiresVerification, requireAuth,
+  accountDetails, createSession, createGuestSession, requireAuth,
 } = require('../middleware/auth');
 const { limitAttempts } = require('../middleware/rate-limit');
-const { sendCampusCode } = require('../services/email');
+const { sendVerificationCode } = require('../services/email');
 
 const router = express.Router();
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
-const verificationSecret = process.env.EMAIL_VERIFICATION_SECRET;
 
 function normalizeEmail(email) {
   return typeof email === 'string' ? email.trim().toLowerCase().slice(0, 255) : '';
 }
 
-function codeHash(userId, code) {
-  return createHmac('sha256', verificationSecret).update(`${userId}:${code}`).digest('hex');
+function codeHash(code) {
+  return createHash('sha256').update(code.toLowerCase()).digest('hex');
 }
 
 async function issueSession(res, user, status) {
@@ -36,19 +35,24 @@ router.post('/register', limitAttempts('register-ip', req => req.ip, 12, 3600), 
     if (password.length < 12 || Buffer.byteLength(password) > 72) {
       return res.status(400).json({ error: 'Use a password of at least 12 characters and at most 72 bytes.' });
     }
-    if (requiresVerification && !isCampusEmail(email)) {
-      return res.status(403).json({ error: 'Enter an email address from a participating campus.' });
-    }
-
     const passwordHash = await bcrypt.hash(password, 10);
     const { rows: [user] } = await pool.query(
       `INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3)
        ON CONFLICT (email) DO NOTHING
-       RETURNING id, name, email, is_admin, email_verified_at`,
+       RETURNING id, name, email, is_admin, is_guest, email_verified_at`,
       [name.trim(), email, passwordHash],
     );
     if (!user) return res.status(400).json({ error: 'An account with this email already exists. Sign in instead.' });
     await issueSession(res, user, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/guest', limitAttempts('guest-ip', req => req.ip, 15, 3600), async (_req, res, next) => {
+  try {
+    const session = await createGuestSession();
+    res.set('Cache-Control', 'private, no-store').status(201).json(session);
   } catch (err) {
     next(err);
   }
@@ -65,7 +69,7 @@ router.post('/login',
         return res.status(400).json({ error: 'Enter your email and password.' });
       }
       const { rows: [user] } = await pool.query(
-        'SELECT id, name, email, password_hash, is_admin, email_verified_at FROM users WHERE email = $1',
+        'SELECT id, name, email, password_hash, is_admin, is_guest, email_verified_at FROM users WHERE email = $1',
         [email],
       );
       if (!user || !(await bcrypt.compare(password, user.password_hash))) {
@@ -93,12 +97,11 @@ router.post('/verification/send', requireAuth,
   limitAttempts('send-code-ip', req => req.ip, 25, 900),
   limitAttempts('send-code-account', req => req.user.id, 1, 60),
   async (req, res, next) => {
-    if (!req.user.campusEligible) return res.status(403).json({ error: 'This account needs an eligible campus email.' });
-    if (!req.user.verificationRequired) return res.status(400).json({ error: 'This account can already post and claim items.' });
-    if (!verificationSecret) return res.status(503).json({ error: 'Campus email verification is temporarily unavailable.' });
+    if (req.user.is_guest) return res.status(403).json({ error: 'Sign in with an email address to enable email notifications.' });
+    if (req.user.emailVerified) return res.status(400).json({ error: 'Your email is already verified.' });
 
-    const code = String(randomInt(10000000, 100000000));
-    const hash = codeHash(req.user.id, code);
+    const code = randomBytes(16).toString('hex');
+    const hash = codeHash(code);
     try {
       await pool.query(
         `INSERT INTO email_verifications (user_id, code_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '15 minutes')
@@ -109,9 +112,9 @@ router.post('/verification/send', requireAuth,
       return next(err);
     }
     try {
-      if (await sendCampusCode(req.user.email, code)) return res.sendStatus(204);
+      if (await sendVerificationCode(req.user.email, code)) return res.sendStatus(204);
     } catch (err) {
-      console.error('Campus verification email delivery failed:', err.code || err.name);
+      console.error('Verification email delivery failed:', err.code || err.name);
     }
     try {
       await pool.query('DELETE FROM email_verifications WHERE user_id = $1 AND code_hash = $2', [req.user.id, hash]);
@@ -127,11 +130,10 @@ router.post('/verification/confirm', requireAuth,
   limitAttempts('verify-code-account', req => req.user.id, 5, 900),
   async (req, res, next) => {
     const { code } = req.body || {};
-    if (typeof code !== 'string' || !/^\d{8}$/.test(code.trim())) {
-      return res.status(400).json({ error: 'Enter the 8-digit code from your email.' });
+    if (req.user.is_guest) return res.status(403).json({ error: 'Sign in with an email address to enable email notifications.' });
+    if (typeof code !== 'string' || !/^[0-9a-f]{32}$/i.test(code.trim())) {
+      return res.status(400).json({ error: 'Paste the full verification code from your email.' });
     }
-    if (!req.user.campusEligible) return res.status(403).json({ error: 'This account needs an eligible campus email.' });
-    if (!verificationSecret) return res.status(503).json({ error: 'Campus email verification is temporarily unavailable.' });
     try {
       const { rows: [user] } = await pool.query(
         `WITH verified AS (
@@ -139,8 +141,8 @@ router.post('/verification/confirm', requireAuth,
            RETURNING user_id
          )
          UPDATE users SET email_verified_at = NOW() FROM verified WHERE users.id = verified.user_id
-         RETURNING users.id, name, email, is_admin, email_verified_at`,
-        [req.user.id, codeHash(req.user.id, code.trim())],
+         RETURNING users.id, name, email, is_admin, is_guest, email_verified_at`,
+        [req.user.id, codeHash(code.trim())],
       );
       if (!user) return res.status(400).json({ error: 'The code is incorrect or expired. Request a new code if needed.' });
       res.json(accountDetails(user));

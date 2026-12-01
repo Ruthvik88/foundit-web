@@ -23,16 +23,16 @@ function initEmailTransporter() {
 async function sendEmail(to, subject, text) {
   if (!transporter) return false;
   await transporter.sendMail({
-    from: process.env.EMAIL_FROM || process.env.EMAIL_USER || 'noreply@campusclaim.app',
+    from: process.env.EMAIL_USER || 'noreply@campusclaim.app',
     to: { address: to }, subject, text,
     signal: AbortSignal.timeout(15000),
   });
   return true;
 }
 
-function sendCampusCode(email, code) {
-  return sendEmail(email, 'Verify your campus email for FoundIt',
-    `Your FoundIt verification code is ${code}. It expires in 15 minutes. If you did not request it, you can ignore this email.`);
+function sendVerificationCode(email, code) {
+  return sendEmail(email, 'Verify your email for FoundIt notifications',
+    `Your FoundIt verification code is:\n\n${code}\n\nIt expires in 15 minutes. If you did not request it, you can ignore this email.`);
 }
 
 function sendClaimNotification(email, title, claimerName) {
@@ -40,4 +40,4 @@ function sendClaimNotification(email, title, claimerName) {
     `${claimerName} verified their claim on “${title}”. Open FoundIt and go to Claim Activity to arrange the handoff.`);
 }
 
-module.exports = { initEmailTransporter, sendCampusCode, sendClaimNotification };
+module.exports = { initEmailTransporter, sendVerificationCode, sendClaimNotification };

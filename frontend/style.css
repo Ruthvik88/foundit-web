@@ -3042,6 +3042,19 @@ dialog::backdrop {
     white-space: nowrap;
 }
 
+.guest-option {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+}
+
+#guestLoginHint {
+    margin-top: 0.5rem;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    text-transform: none;
+}
+
 .toggle {
     border: 0;
 }

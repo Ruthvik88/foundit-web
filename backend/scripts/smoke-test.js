@@ -149,6 +149,39 @@ async function main() {
   });
 
   // 2. Auth ----------------------------------------------------------
+  await test('Guest sessions can post and claim, and cannot moderate', async () => {
+    const { res: reporterRes, parsed: reporterBody } = await api('POST', '/api/auth/guest');
+    const reporter = expectStatus(reporterRes, reporterBody, 201, 'guest sign-in');
+    if (!reporter.token || !reporter.user.is_guest || reporter.user.email !== null || reporter.user.is_admin) {
+      fail('Guest identity had unexpected permissions or credentials');
+    }
+
+    const { res: itemRes, parsed: itemBody } = await api('POST', '/api/items', {
+      token: reporter.token,
+      form: buildItemForm(`${TAG} Guest Item ${ts}`, 'guest answer'),
+    });
+    const item = expectStatus(itemRes, itemBody, 201, 'guest report');
+    createdItemIds.push(item.id);
+
+    const claimGuestRes = await api('POST', '/api/auth/guest');
+    const claimer = expectStatus(claimGuestRes.res, claimGuestRes.parsed, 201, 'claimant guest sign-in');
+    const claim = await api('PATCH', `/api/items/${item.id}/claim`, {
+      token: claimer.token, body: { answer: 'guest answer' },
+    });
+    const claimed = expectStatus(claim.res, claim.parsed, 200, 'guest claim');
+    if (!claimed.item.contact_info) fail('Verified guest claim did not get private contact details');
+
+    const moderation = await api('DELETE', `/api/items/${item.id}`, { token: reporter.token });
+    expectStatus(moderation.res, moderation.parsed, 403, 'guest moderation');
+    for (const { token } of [reporter, claimer]) {
+      const signOut = await api('POST', '/api/auth/logout', { token });
+      expectStatus(signOut.res, signOut.parsed, 204, 'guest sign-out');
+      const current = await api('GET', '/api/auth/me', { token });
+      expectStatus(current.res, current.parsed, 401, 'revoked guest session');
+    }
+    return 'post and claim succeeded, moderation blocked';
+  });
+
   await test('POST /api/auth/register', async () => {
     const { res, parsed } = await api('POST', '/api/auth/register', {
       body: { name: `${TAG} User A`, email: emailA, password: 'Test@1234-foundit' },

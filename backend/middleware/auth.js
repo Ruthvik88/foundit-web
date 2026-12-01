@@ -1,25 +1,16 @@
 const { createHash, randomBytes } = require('node:crypto');
 const pool = require('../db');
 
-const campusDomains = (process.env.CAMPUS_EMAIL_DOMAINS || '')
-  .split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
-const campusExceptions = (process.env.CAMPUS_EMAIL_EXCEPTIONS || '')
-  .split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
-const requiresVerification = process.env.NODE_ENV === 'production' || campusDomains.length > 0 || campusExceptions.length > 0;
-
-function isCampusEmail(email) {
-  return campusDomains.includes(email.split('@')[1]) || campusExceptions.includes(email);
-}
+const SESSION_LIFETIME = '8 hours';
 
 function accountDetails(user) {
-  const campusEligible = isCampusEmail(user.email);
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     is_admin: user.is_admin,
-    campusEligible,
-    verificationRequired: requiresVerification && (!campusEligible || !user.email_verified_at),
+    is_guest: user.is_guest,
+    emailVerified: Boolean(user.email_verified_at),
   };
 }
 
@@ -30,10 +21,26 @@ function hashToken(token) {
 async function createSession(userId) {
   const token = randomBytes(32).toString('hex');
   await pool.query(
-    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, NOW() + INTERVAL '8 hours')",
-    [hashToken(token), userId],
+    'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, NOW() + $3::interval)',
+    [hashToken(token), userId, SESSION_LIFETIME],
   );
   return token;
+}
+
+async function createGuestSession() {
+  const token = randomBytes(32).toString('hex');
+  const { rows: [user] } = await pool.query(
+    `WITH guest AS (
+       INSERT INTO users (name, is_guest) VALUES ('Guest', TRUE)
+       RETURNING id, name, email, is_admin, is_guest, email_verified_at
+     ), new_session AS (
+       INSERT INTO sessions (token_hash, user_id, expires_at)
+       SELECT $1, id, NOW() + $2::interval FROM guest RETURNING user_id
+     )
+     SELECT guest.* FROM guest JOIN new_session ON guest.id = new_session.user_id`,
+    [hashToken(token), SESSION_LIFETIME],
+  );
+  return { token, user: accountDetails(user) };
 }
 
 async function requireAuth(req, res, next) {
@@ -43,7 +50,7 @@ async function requireAuth(req, res, next) {
   try {
     req.sessionHash = hashToken(match[1]);
     const { rows: [user] } = await pool.query(
-      `SELECT u.id, u.name, u.email, u.is_admin, u.email_verified_at
+      `SELECT u.id, u.name, u.email, u.is_admin, u.is_guest, u.email_verified_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
       [req.sessionHash],
@@ -63,17 +70,6 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-function requireCampusParticipation(req, res, next) {
-  if (req.user.verificationRequired) {
-    return res.status(403).json({
-      code: 'CAMPUS_VERIFICATION_REQUIRED',
-      error: 'Verify an eligible campus email before posting or claiming an item.',
-    });
-  }
-  next();
-}
-
 module.exports = {
-  accountDetails, createSession, isCampusEmail, requiresVerification,
-  requireAuth, requireAdmin, requireCampusParticipation,
+  accountDetails, createSession, createGuestSession, requireAuth, requireAdmin,
 };

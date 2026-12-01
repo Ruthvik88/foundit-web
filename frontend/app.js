@@ -90,10 +90,11 @@ const successDoneBtn = document.getElementById('successDoneBtn');
 const authArea = document.getElementById('authArea');
 const signInBtn = document.getElementById('signInBtn');
 const authModal = document.getElementById('authModal');
-const campusDialog = document.getElementById('campusDialog');
-const campusForm = document.getElementById('campusForm');
-const campusStatus = document.getElementById('campusStatus');
-const campusError = document.getElementById('campusError');
+const emailDialog = document.getElementById('emailDialog');
+const emailVerificationForm = document.getElementById('emailVerificationForm');
+const emailVerificationStatus = document.getElementById('emailVerificationStatus');
+const emailVerificationError = document.getElementById('emailVerificationError');
+const verifyEmailBtn = document.getElementById('verifyEmailBtn');
 const reportError = document.getElementById('reportError');
 const closeAuthBtn = document.getElementById('closeAuthBtn');
 const authTabBtns = document.querySelectorAll('.auth-tab-btn');
@@ -102,6 +103,7 @@ const loginForm = document.getElementById('loginForm');
 const registerForm = document.getElementById('registerForm');
 const loginError = document.getElementById('loginError');
 const registerError = document.getElementById('registerError');
+const guestLoginError = document.getElementById('guestLoginError');
 const profileName = document.getElementById('profileName');
 const profileEmail = document.getElementById('profileEmail');
 const profileAvatar = document.getElementById('profileAvatar');
@@ -254,9 +256,10 @@ function renderProfile() {
                 <path d="M4 4h16v16H4z"></path>
                 <path d="m22 6-10 7L2 6"></path>
             </svg>
-            ${escapeHtml(currentUser.email || 'No email on file')}
+            ${escapeHtml(currentUser.email || 'Temporary guest session')}
         `;
     }
+    verifyEmailBtn.hidden = !currentUser.email || currentUser.emailVerified;
     if (profileAvatar) {
         profileAvatar.textContent = (currentUser.name || 'Student').trim().split(/\s+/)
             .slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
@@ -345,16 +348,6 @@ function requireAuthAction(actionName, resume = null) {
     return true;
 }
 
-function requireParticipation(actionName, resume) {
-    if (!requireAuthAction(actionName, resume)) return false;
-    if (currentUser.verificationRequired) {
-        pendingAuthAction = resume;
-        openCampusDialog();
-        return false;
-    }
-    return true;
-}
-
 function resumeAuthAction() {
     const resume = pendingAuthAction;
     pendingAuthAction = null;
@@ -398,8 +391,9 @@ function closeDialog(dialog) {
 function openAuthModal(actionName) {
     document.getElementById('authTitle').textContent = typeof actionName === 'string'
         ? `Sign in to ${actionName}` : 'Sign in to FoundIt';
-    loginError.style.display = 'none';
-    registerError.style.display = 'none';
+    loginError.hidden = true;
+    registerError.hidden = true;
+    guestLoginError.hidden = true;
     openDialog(authModal, authModal.querySelector('form[style*="flex"] input') || document.getElementById('loginEmail'));
 }
 
@@ -408,24 +402,20 @@ function closeAuthModal(keepAction = false) {
     if (!keepAction) pendingAuthAction = null;
     loginForm.reset();
     registerForm.reset();
-    loginError.style.display = 'none';
-    registerError.style.display = 'none';
+    loginError.hidden = true;
+    registerError.hidden = true;
+    guestLoginError.hidden = true;
 }
 
-function openCampusDialog() {
-    campusError.hidden = true;
-    campusStatus.textContent = '';
-    campusForm.reset();
-    campusForm.hidden = !currentUser.campusEligible;
-    document.getElementById('campusInstructions').textContent = currentUser.campusEligible
-        ? 'Send a code to your campus inbox, then enter it here to continue.'
-        : 'To report or claim an item, sign in with an email from a participating campus.';
-    openDialog(campusDialog, document.getElementById(campusForm.hidden ? 'closeCampusBtn' : 'sendCampusCode'));
+function openEmailDialog() {
+    emailVerificationError.hidden = true;
+    emailVerificationStatus.textContent = '';
+    emailVerificationForm.reset();
+    openDialog(emailDialog, document.getElementById('sendEmailCodeBtn'));
 }
 
-function closeCampusDialog() {
-    pendingAuthAction = null;
-    closeDialog(campusDialog);
+function closeEmailDialog() {
+    closeDialog(emailDialog);
 }
 
 function completeSignIn(data) {
@@ -437,22 +427,14 @@ function completeSignIn(data) {
     else document.getElementById('profileTriggerBtn')?.focus();
 }
 
-function recoverParticipation(error, resume) {
-    if (error.status === 401) {
-        clearToken();
-        currentUser = null;
-        updateAuthUI();
-        pendingAuthAction = resume;
-        openAuthModal();
-        return true;
-    }
-    if (error.code === 'CAMPUS_VERIFICATION_REQUIRED') {
-        currentUser.verificationRequired = true;
-        pendingAuthAction = resume;
-        openCampusDialog();
-        return true;
-    }
-    return false;
+function recoverSignIn(error, resume) {
+    if (error.status !== 401) return false;
+    clearToken();
+    currentUser = null;
+    updateAuthUI();
+    pendingAuthAction = resume;
+    openAuthModal();
+    return true;
 }
 
 // ── API Calls ────────────────────────────────────────────────
@@ -589,6 +571,9 @@ function renderClaims(list, claims, incoming) {
         const contact = incoming ? claim.claimed_by_email : claim.contact_info;
         const status = pending ? 'Ready for handoff' : claim.status === 'returned' ? 'Returned' : 'Closed';
         const contactName = incoming ? claim.claimed_by_name : claim.contact_name;
+        const handoffNote = incoming && !contact
+            ? 'The claimant can reach you using the contact details on your report.'
+            : `Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.`;
         return `
             <article class="notification-card">
                 <div class="notif-content">
@@ -596,7 +581,7 @@ function renderClaims(list, claims, incoming) {
                         <h4>${escapeHtml(claim.title)}</h4>
                         <span class="notif-time">${status}</span>
                     </div>
-                    ${pending ? `<p>Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.</p>` : ''}
+                    ${pending ? `<p>${handoffNote}</p>` : ''}
                     ${pending && contact ? `<p>Contact: ${escapeHtml(contact)}</p>` : ''}
                     ${pending && incoming ? `<button type="button" class="notif-action-btn primary"
                         data-return-item="${escapeHtml(claim.id)}">Mark as returned</button>` : ''}
@@ -756,7 +741,7 @@ function setupEventListeners() {
     selectButton(filterButtons);
     for (const [dialog, close] of [
         [formPanel, closePanel], [itemDialog, closeItemDialog],
-        [authModal, closeAuthModal], [campusDialog, closeCampusDialog],
+        [authModal, closeAuthModal], [emailDialog, closeEmailDialog],
     ]) {
         dialog.addEventListener('cancel', event => {
             event.preventDefault();
@@ -916,7 +901,7 @@ function setupEventListeners() {
         e.preventDefault();
 
         const resume = () => reportForm.requestSubmit();
-        if (!requireParticipation('submit a report', resume)) return;
+        if (!requireAuthAction('submit a report', resume)) return;
 
         const submitBtn = reportForm.querySelector('.submit-btn');
         if (submitBtn.disabled) return;
@@ -969,7 +954,7 @@ function setupEventListeners() {
             if (newItem.type === 'lost') openItemDialog(newItem);
         } catch (err) {
             if (token !== getToken()) return;
-            if (recoverParticipation(err, resume)) return;
+            if (recoverSignIn(err, resume)) return;
             reportError.textContent = err instanceof TypeError
                 ? 'Could not reach FoundIt. Your report is still here. Try again.'
                 : err.message || 'Could not submit the report. Try again.';
@@ -988,39 +973,44 @@ function setupEventListeners() {
 
     // Auth Modal Events
     closeAuthBtn.addEventListener('click', () => closeAuthModal());
-    document.getElementById('closeCampusBtn').addEventListener('click', closeCampusDialog);
-    const sendCodeBtn = document.getElementById('sendCampusCode');
+    verifyEmailBtn.addEventListener('click', openEmailDialog);
+    document.getElementById('closeEmailDialogBtn').addEventListener('click', closeEmailDialog);
+    const sendCodeBtn = document.getElementById('sendEmailCodeBtn');
     sendCodeBtn.addEventListener('click', async () => {
         sendCodeBtn.disabled = true;
-        campusError.hidden = true;
-        campusStatus.textContent = 'Sending code…';
+        emailVerificationError.hidden = true;
+        emailVerificationStatus.textContent = 'Sending code…';
         try {
             await readApi('auth/verification/send', 'POST');
-            campusStatus.textContent = 'Code sent. Check your campus inbox.';
-            if (campusDialog.open) document.getElementById('campusCode').focus();
+            emailVerificationStatus.textContent = 'Code sent. Check your inbox.';
+            if (emailDialog.open) document.getElementById('emailCode').focus();
         } catch (err) {
-            campusStatus.textContent = '';
-            campusError.textContent = err.message;
-            campusError.hidden = false;
+            emailVerificationStatus.textContent = '';
+            emailVerificationError.textContent = err.message;
+            emailVerificationError.hidden = false;
         } finally {
             sendCodeBtn.disabled = false;
         }
     });
-    campusForm.addEventListener('submit', async event => {
+    emailVerificationForm.addEventListener('submit', async event => {
         event.preventDefault();
-        const submit = campusForm.querySelector('[type="submit"]');
+        const submit = emailVerificationForm.querySelector('[type="submit"]');
         submit.disabled = true;
-        campusError.hidden = true;
+        emailVerificationError.hidden = true;
+        const token = getToken();
         try {
-            currentUser = await readApi('auth/verification/confirm', 'POST', {
-                code: document.getElementById('campusCode').value,
+            const user = await readApi('auth/verification/confirm', 'POST', {
+                code: document.getElementById('emailCode').value,
             });
-            closeDialog(campusDialog);
-            showToast('Campus email verified');
-            resumeAuthAction();
+            if (token !== getToken()) return;
+            currentUser = user;
+            closeEmailDialog();
+            renderProfile();
+            document.getElementById('editProfileBtn').focus();
+            showToast('Email verified for claim notifications');
         } catch (err) {
-            campusError.textContent = err.message;
-            campusError.hidden = false;
+            emailVerificationError.textContent = err.message;
+            emailVerificationError.hidden = false;
         } finally {
             submit.disabled = false;
         }
@@ -1041,72 +1031,55 @@ function setupEventListeners() {
                 registerForm.style.display = 'flex';
                 authTabIndicator.style.transform = 'translateX(100%)';
             }
-            loginError.style.display = 'none';
-            registerError.style.display = 'none';
+            loginError.hidden = true;
+            registerError.hidden = true;
         });
     });
 
-    // Login Form
-    loginForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        loginError.style.display = 'none';
-        const btn = loginForm.querySelector('.submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Signing in...';
+    let signingIn = false;
+    async function submitAuth(button, error, label, path, body) {
+        if (signingIn) return;
+        signingIn = true;
+        loginError.hidden = true;
+        registerError.hidden = true;
+        guestLoginError.hidden = true;
+        const originalLabel = button.textContent;
+        button.disabled = true;
+        button.textContent = label;
 
         try {
-            const res = await fetch(`${API_BASE}/api/auth/login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: document.getElementById('loginEmail').value,
-                    password: document.getElementById('loginPassword').value,
-                }),
-            });
-
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Login failed');
-
-            completeSignIn(data);
+            const data = await readApi(path, 'POST', body);
+            if (authModal.open) completeSignIn(data);
         } catch (err) {
-            loginError.textContent = err.message;
-            loginError.style.display = 'block';
+            error.textContent = err instanceof TypeError ? 'Could not reach FoundIt. Try again.' : err.message;
+            error.hidden = false;
         } finally {
-            btn.disabled = false;
-            btn.textContent = 'Sign In';
+            signingIn = false;
+            button.disabled = false;
+            button.textContent = originalLabel;
         }
+    }
+
+    const guestLoginBtn = document.getElementById('guestLoginBtn');
+    guestLoginBtn.addEventListener('click', () => {
+        submitAuth(guestLoginBtn, guestLoginError, 'Starting guest session…', 'auth/guest');
     });
 
-    // Register Form
-    registerForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        registerError.style.display = 'none';
-        const btn = registerForm.querySelector('.submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Creating account...';
+    loginForm.addEventListener('submit', event => {
+        event.preventDefault();
+        submitAuth(loginForm.querySelector('.submit-btn'), loginError, 'Signing in…', 'auth/login', {
+            email: document.getElementById('loginEmail').value,
+            password: document.getElementById('loginPassword').value,
+        });
+    });
 
-        try {
-            const res = await fetch(`${API_BASE}/api/auth/register`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: document.getElementById('registerName').value,
-                    email: document.getElementById('registerEmail').value,
-                    password: document.getElementById('registerPassword').value,
-                }),
-            });
-
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Registration failed');
-
-            completeSignIn(data);
-        } catch (err) {
-            registerError.textContent = err.message;
-            registerError.style.display = 'block';
-        } finally {
-            btn.disabled = false;
-            btn.textContent = 'Create Account';
-        }
+    registerForm.addEventListener('submit', event => {
+        event.preventDefault();
+        submitAuth(registerForm.querySelector('.submit-btn'), registerError, 'Creating account…', 'auth/register', {
+            name: document.getElementById('registerName').value,
+            email: document.getElementById('registerEmail').value,
+            password: document.getElementById('registerPassword').value,
+        });
     });
 
     // Sign in button (initial)
@@ -1358,7 +1331,7 @@ function populateVerification(item) {
 
 function initiateVerification(item) {
     if (!item) return;
-    if (!requireParticipation('claim this item', () => initiateVerification(item))) return;
+    if (!requireAuthAction('claim this item', () => initiateVerification(item))) return;
 
     activeVerifyItem = item;
     populateVerification(item);
@@ -1369,7 +1342,7 @@ function initiateVerification(item) {
 
 async function submitVerification() {
     const item = activeVerifyItem;
-    if (!item || submitVerifyBtn.disabled || !requireParticipation('verify this claim', submitVerification)) return;
+    if (!item || submitVerifyBtn.disabled || !requireAuthAction('verify this claim', submitVerification)) return;
 
     const userAnswer = verifyAnswerInput.value.trim();
     if (!userAnswer) {
@@ -1410,7 +1383,7 @@ async function submitVerification() {
         showView('success');
     } catch (err) {
         if (token !== getToken() || activeVerifyItem !== item) return;
-        if (recoverParticipation(err, submitVerification)) return;
+        if (recoverSignIn(err, submitVerification)) return;
         verifyAnswerInput.classList.remove('input-success', 'input-error');
         void verifyAnswerInput.offsetWidth; // Force reflow
         verifyAnswerInput.classList.add('input-error');
@@ -1425,7 +1398,7 @@ async function submitVerification() {
 
 // ── Panel ────────────────────────────────────────────────────
 function openPanel() {
-    if (!requireParticipation('report an item', openPanel)) return;
+    if (!requireAuthAction('report an item', openPanel)) return;
     openDialog(formPanel, document.getElementById('itemName'));
     document.body.classList.add('panel-open');
 }
