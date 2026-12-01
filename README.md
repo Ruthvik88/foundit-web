@@ -114,7 +114,7 @@ Server runs at `http://localhost:3000`.
 
 ### 5. Serve the Frontend
 
-Open `frontend/index.html` with VS Code Live Server (port 5500) or any static file server.
+Open `http://localhost:3000/` to use the frontend served by Express. For separate frontend development, serve `frontend/` with VS Code Live Server on port 5500.
 
 > **Tip:** The backend CORS config allows `localhost:5500` and `127.0.0.1:5500` by default.
 
@@ -172,6 +172,23 @@ To use the existing API smoke script against a local test instance, set `SMOKE_A
 ---
 
 ## Deployment
+
+### Render web service with Supabase PostgreSQL
+
+Use the repository root so the Render service has access to both `backend/` and `frontend/`.
+
+| Render setting | Value |
+|---|---|
+| Root Directory | Leave blank (repository root) |
+| Build Command | `npm --prefix backend ci` |
+| Start Command | `npm --prefix backend start` |
+| Health Check Path | `/api/health` |
+
+In Supabase, open the intended active project and choose **Connect → Session pooler**. Use that project's connection string and database password for `DATABASE_URL` in Render's Environment settings. Keep the host, port, and project-specific username together as displayed. URL-encode reserved characters in the password. Set `JWT_SECRET` and any Cloudinary or email variables in Render, and let Render provide `PORT`.
+
+For a fresh database apply `backend/schema.sql`. For an existing FoundIt database that predates the campus-pilot schema, apply `backend/migrations/001-campus-pilot.sql` to preserve existing data.
+
+The Render URL serves the board at `/`, moderation at `/admin`, and the API at `/api`. For a custom frontend or custom domain, set `CLIENT_URL` to its HTTPS origin. Verify `/api/health` and `/api/items?limit=1` after deploy. The second endpoint confirms that the app can query the listings table.
 
 ### Backend → Railway
 

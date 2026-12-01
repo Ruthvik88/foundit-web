@@ -1,5 +1,6 @@
 require('dotenv').config();
 
+const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
 const pool = require('./db');
@@ -11,10 +12,14 @@ const matchesRoutes = require('./routes/matches');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const frontendDirectory = path.join(__dirname, '..', 'frontend');
 
 // ── CORS ─────────────────────────────────────────────────────────────
 const allowedOrigins = [
   process.env.CLIENT_URL,
+  process.env.RENDER_EXTERNAL_URL,
+  `http://localhost:${PORT}`,
+  `http://127.0.0.1:${PORT}`,
   'http://localhost:5500',
   'http://127.0.0.1:5500',
   'http://localhost:5501',
@@ -44,6 +49,16 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/items', itemsRoutes);
 app.use('/api/matches', matchesRoutes);
+
+// Use the current origin when Express serves both the site and the API.
+app.get('/api-config.js', (_req, res) => {
+  res.type('js').send("window.FOUNDIT_API_BASE = '';\n");
+});
+app.get('/admin', (req, res) => {
+  if (req.path.endsWith('/')) return res.redirect('/admin');
+  return res.sendFile(path.join(frontendDirectory, 'admin.html'));
+});
+app.use(express.static(frontendDirectory));
 
 // ── Global error handler ────────────────────────────────────────────
 app.use((err, req, res, _next) => {

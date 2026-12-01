@@ -3,7 +3,7 @@
 //  Connects to Express backend via fetch() API calls
 // ═══════════════════════════════════════════════════════════════
 
-const API_BASE = window.FOUNDIT_API_BASE.replace(/\/+$/, '');
+const API_BASE = 'https://foundit-web.onrender.com';
 
 // ── State ────────────────────────────────────────────────────
 let items = [];
