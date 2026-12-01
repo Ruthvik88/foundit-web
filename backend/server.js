@@ -58,6 +58,9 @@ app.get('/admin', (req, res) => {
   if (req.path.endsWith('/')) return res.redirect('/admin');
   return res.sendFile(path.join(frontendDirectory, 'admin.html'));
 });
+app.get(['/items/:id', '/activity', '/profile'], (_req, res) => {
+  res.sendFile(path.join(frontendDirectory, 'index.html'));
+});
 app.use(express.static(frontendDirectory));
 
 // ── Global error handler ────────────────────────────────────────────

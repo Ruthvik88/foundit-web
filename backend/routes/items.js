@@ -3,8 +3,7 @@ const multer = require('multer');
 const pool = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { limitAttempts } = require('../middleware/rate-limit');
-const { uploadImage } = require('../services/cloudinary');
-const { prepareImage } = require('../services/images');
+const { readReportDetails, storeReportImage } = require('../services/report-details');
 const { sendClaimNotification } = require('../services/email');
 
 const router = express.Router();
@@ -12,11 +11,14 @@ const router = express.Router();
 // Multer — store in memory for Cloudinary upload
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, fieldSize: 8192, fields: 10, files: 1, parts: 12 },
+  limits: { fileSize: 5 * 1024 * 1024, fieldSize: 8192, fields: 11, files: 1, parts: 12 },
 });
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const categories = ['electronics', 'clothing', 'accessories', 'keys', 'other'];
+function validateItemId(req, res, next) {
+  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+  next();
+}
 
 // Public responses exclude reporter contact details and verification answers.
 const PUBLIC_COLUMNS = `
@@ -32,7 +34,7 @@ router.get('/', async (req, res) => {
     if ([type, category, q, status, location].some(value =>
       value !== undefined && (typeof value !== 'string' || value.length > 200))
       || (type && !['lost', 'found', 'all'].includes(type))
-      || !['active', 'claimed', 'returned', 'expired', 'all'].includes(status)
+      || !['active', 'claimed', 'returned', 'expired', 'closed', 'all'].includes(status)
       || !/^\d{1,3}$/.test(String(limit)) || typeof limit === 'object' || Number(limit) < 1 || Number(limit) > 100
       || !/^\d{1,6}$/.test(String(offset)) || typeof offset === 'object') {
       return res.status(400).json({ error: 'Check the filters and pagination values.' });
@@ -43,7 +45,9 @@ router.get('/', async (req, res) => {
     let paramIndex = 1;
 
     // Filter by status
-    if (status && status !== 'all') {
+    if (status === 'expired') {
+      baseQuery += " AND (status = 'expired' OR (status = 'active' AND (expires_at IS NULL OR expires_at <= NOW())))";
+    } else if (status && status !== 'all') {
       baseQuery += ` AND status = $${paramIndex++}`;
       params.push(status);
     }
@@ -147,8 +151,40 @@ router.get('/:id/suggestions', requireAuth, async (req, res) => {
   }
 });
 
+router.get('/mine', requireAuth, async (req, res, next) => {
+  const { limit = '12', offset = '0' } = req.query;
+  if (typeof limit !== 'string' || !/^\d{1,2}$/.test(limit) || Number(limit) < 1
+    || typeof offset !== 'string' || !/^\d{1,6}$/.test(offset)) {
+    return res.status(400).json({ error: 'Check pagination values.' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM items WHERE reported_by = $1
+       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+      [req.user.id, Number(limit) + 1, Number(offset)],
+    );
+    res.json({ items: rows.slice(0, Number(limit)), hasMore: rows.length > Number(limit) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/manage', requireAuth, validateItemId, async (req, res, next) => {
+  try {
+    const { rows: [item] } = await pool.query(
+      `SELECT ${PUBLIC_COLUMNS}, contact_info FROM items WHERE id = $1 AND reported_by = $2`,
+      [req.params.id, req.user.id],
+    );
+    if (!item) return res.status(404).json({ error: 'Your report was not found.' });
+    res.json(item);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/items/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', validateItemId, async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT ${PUBLIC_COLUMNS} FROM items WHERE id = $1`,
@@ -170,100 +206,116 @@ router.get('/:id', async (req, res) => {
 router.post('/', requireAuth,
   limitAttempts('report-ip', req => req.ip, 40, 3600),
   limitAttempts('report-account', req => req.user.id, 15, 3600),
-  upload.single('image'), async (req, res) => {
-  try {
-    const {
-      type,
-      title,
-      description,
-      category,
-      location,
-      contact_info,
-      verification_question,
-      secret_answer,
-      emoji,
-      date_reported,
-    } = req.body || {};
-
+  upload.single('image'), async (req, res, next) => {
+    const { type } = req.body || {};
     if (!['lost', 'found'].includes(type)) {
       return res.status(400).json({ field: 'reportType', error: 'Select Lost or Found.' });
     }
-    if (!categories.includes(category)) {
-      return res.status(400).json({ field: 'itemCategory', error: 'Select an item category.' });
+    const { details, error } = readReportDetails(req.body);
+    if (error) return res.status(400).json(error);
+
+    try {
+      const photo = await storeReportImage(req.file);
+      if (photo.error) return res.status(photo.status).json({ field: 'itemImage', error: photo.error });
+
+      const { rows: [item] } = await pool.query(
+        `INSERT INTO items (type, title, description, category, location, date_reported,
+           contact_name, contact_info, verification_question, secret_answer_hash,
+           image_url, emoji, reported_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, foundit_hash_answer($10), $11, $12, $13)
+         RETURNING ${PUBLIC_COLUMNS}`,
+        [
+          type, details.title, details.description, details.category, details.location,
+          details.date_reported, req.user.name, details.contact_info, details.verification_question,
+          details.secret_answer, photo.imageUrl, details.emoji, req.user.id,
+        ],
+      );
+      res.status(201).json(item);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.patch('/:id', requireAuth, validateItemId,
+  limitAttempts('edit-report-account', req => req.user.id, 40, 3600),
+  upload.single('image'), async (req, res, next) => {
+    const { details, error } = readReportDetails(req.body || {}, true);
+    if (error) return res.status(400).json(error);
+    const removeImage = req.body.remove_image === 'true';
+    if (req.file && removeImage) {
+      return res.status(400).json({ field: 'itemImage', error: 'Choose whether to replace or remove the photo.' });
     }
 
-    const fields = [
-      [title, 'itemName', 'Item name', 120, true],
-      [description, 'itemDesc', 'Description', 2000, false],
-      [location, 'itemLocation', 'Location', 160, true],
-      [contact_info, 'contactInfo', 'Contact information', 254, true],
-      [verification_question, 'verificationQuestion', 'Verification question', 240, true],
-      [secret_answer, 'verificationAnswer', 'Verification answer', 240, true],
-    ];
-    for (const [value, field, label, max, required] of fields) {
-      if (value == null && !required) continue;
-      if (typeof value !== 'string' || (required && !value.trim()) || value.trim().length > max) {
-        return res.status(400).json({ field, error: `${label} must ${required ? 'be filled in and ' : ''}have at most ${max} characters.` });
+    try {
+      const { rows: [existing] } = await pool.query(
+        'SELECT status, verification_question FROM items WHERE id = $1 AND reported_by = $2',
+        [req.params.id, req.user.id],
+      );
+      if (!existing) return res.status(404).json({ error: 'Your report was not found.' });
+      if (existing.status === 'claimed' || existing.status === 'returned') {
+        return res.status(409).json({ error: 'This report already has a claim. Open claim activity to manage the handoff.' });
       }
+      if (!details.secret_answer && details.verification_question !== existing.verification_question) {
+        return res.status(400).json({
+          field: 'verificationAnswer',
+          error: 'Enter a new answer when you change the verification question.',
+        });
+      }
+      const photo = await storeReportImage(req.file);
+      if (photo.error) return res.status(photo.status).json({ field: 'itemImage', error: photo.error });
+
+      const { rows: [item] } = await pool.query(
+        `UPDATE items SET title = $3, description = $4, category = $5, location = $6,
+           date_reported = $7, contact_info = $8, verification_question = $9,
+           secret_answer_hash = COALESCE(foundit_hash_answer($10), secret_answer_hash),
+           image_url = CASE WHEN $11 THEN NULL ELSE COALESCE($12, image_url) END,
+           emoji = COALESCE($13, emoji)
+         WHERE id = $1 AND reported_by = $2 AND status IN ('active', 'expired', 'closed')
+           AND ($10::text IS NOT NULL OR verification_question IS NOT DISTINCT FROM $9)
+         RETURNING ${PUBLIC_COLUMNS}`,
+        [
+          req.params.id, req.user.id, details.title, details.description, details.category,
+          details.location, details.date_reported, details.contact_info, details.verification_question,
+          details.secret_answer, removeImage, photo.imageUrl, details.emoji,
+        ],
+      );
+      if (!item) return res.status(409).json({ error: 'The report changed while you were editing. Reopen it and try again.' });
+      res.json(item);
+    } catch (err) {
+      next(err);
     }
+  },
+);
 
-    const reportedDate = date_reported || new Date().toISOString().slice(0, 10);
-    const parsedDate = typeof reportedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(reportedDate)
-      ? new Date(reportedDate) : null;
-    if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || reportedDate.startsWith('0000')
-      || parsedDate.toISOString().slice(0, 10) !== reportedDate) {
-      return res.status(400).json({ field: 'itemDate', error: 'Enter a valid calendar date.' });
+for (const [action, change] of [
+  ['close', "status = 'closed'"],
+  ['renew', "status = 'active', expires_at = GREATEST(expires_at, NOW() + INTERVAL '30 days')"],
+]) {
+  router.patch(`/:id/${action}`, requireAuth, validateItemId, async (req, res, next) => {
+    try {
+      const { rows: [item] } = await pool.query(
+        `UPDATE items SET ${change}
+         WHERE id = $1 AND reported_by = $2 AND status IN ('active', 'expired', 'closed')
+         RETURNING ${PUBLIC_COLUMNS}`,
+        [req.params.id, req.user.id],
+      );
+      if (item) return res.json(item);
+
+      const { rowCount } = await pool.query(
+        'SELECT 1 FROM items WHERE id = $1 AND reported_by = $2',
+        [req.params.id, req.user.id],
+      );
+      if (!rowCount) return res.status(404).json({ error: 'Your report was not found.' });
+      res.status(409).json({ error: 'This report already has a claim. Open claim activity to manage the handoff.' });
+    } catch (err) {
+      next(err);
     }
-
-    let imageUrl = null;
-    if (req.file) {
-      const image = await prepareImage(req.file.buffer);
-      if (!image) {
-        return res.status(400).json({ field: 'itemImage', error: 'Choose a valid JPEG, PNG, or WebP photo under 24 megapixels.' });
-      }
-      try {
-        imageUrl = await uploadImage(image);
-      } catch (err) {
-        console.error('Cloudinary upload failed:', err.http_code || err.name);
-      }
-      if (!imageUrl) {
-        return res.status(503).json({ field: 'itemImage', error: 'The photo could not be stored. Retry or remove it and submit the report.' });
-      }
-    }
-
-    const result = await pool.query(
-      `INSERT INTO items
-        (type, title, description, category, location, date_reported,
-         contact_name, contact_info, verification_question, secret_answer_hash,
-         image_url, emoji, reported_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, foundit_hash_answer($10), $11, $12, $13)
-       RETURNING ${PUBLIC_COLUMNS}`,
-      [
-        type,
-        title.trim(),
-        description ? description.trim() : null,
-        category,
-        location.trim(),
-        reportedDate,
-        req.user.name,                       // contact_name from auth user
-        contact_info.trim(),
-        verification_question.trim(),
-        secret_answer.trim(),
-        imageUrl,
-        typeof emoji === 'string' ? emoji.slice(0, 1000) : null,
-        req.user.id,
-      ]
-    );
-
-    res.status(201).json(result.rows[0]);
-  } catch (err) {
-    console.error('POST /api/items error:', err.code || err.name);
-    res.status(500).json({ error: 'Failed to create item' });
-  }
-});
+  });
+}
 
 // PATCH /api/items/:id/claim
-router.patch('/:id/claim', requireAuth,
+router.patch('/:id/claim', requireAuth, validateItemId,
   limitAttempts('claim-ip', req => req.ip, 120, 900),
   limitAttempts('claim-item-ip', req => `${req.ip}:${req.params.id.toLowerCase()}`, 10, 900),
   limitAttempts('claim-account', req => req.user.id, 20, 900),
@@ -275,10 +327,8 @@ router.patch('/:id/claim', requireAuth,
     if (typeof answer !== 'string' || !answer.trim() || answer.trim().length > 240) {
       return res.status(400).json({ error: 'Answer is required' });
     }
-    if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Item not found' });
-
     const itemResult = await pool.query(
-      `SELECT id, status, reported_by, expires_at <= NOW() AS expired,
+      `SELECT id, status, reported_by, secret_answer_hash, COALESCE(expires_at <= NOW(), TRUE) AS expired,
          CASE WHEN status = 'active' AND expires_at > NOW() AND reported_by IS DISTINCT FROM $3::uuid
            THEN foundit_answer_matches($2, secret_answer_hash) ELSE FALSE END AS answer_matches
        FROM items WHERE id = $1`,
@@ -308,14 +358,14 @@ router.patch('/:id/claim', requireAuth,
     const { rows: [claimed] } = await pool.query(
       `WITH claimed_item AS (
          UPDATE items SET status = 'claimed'
-         WHERE id = $1 AND status = 'active' AND expires_at > NOW()
+         WHERE id = $1 AND status = 'active' AND expires_at > NOW() AND secret_answer_hash = $3
          RETURNING ${PUBLIC_COLUMNS}, contact_name, contact_info
        ), saved_match AS (
          INSERT INTO matches (item_id, claimed_by)
          SELECT id, $2 FROM claimed_item RETURNING item_id
        )
        SELECT claimed_item.* FROM claimed_item JOIN saved_match ON id = item_id`,
-      [item.id, req.user.id]
+      [item.id, req.user.id, item.secret_answer_hash]
     );
     if (!claimed) {
       return res.status(409).json({ error: 'This item is no longer available to claim' });

@@ -40,7 +40,7 @@ CREATE TABLE items (
   secret_answer_hash TEXT NOT NULL,
   image_url TEXT,
   emoji TEXT,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'claimed', 'returned', 'expired')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'claimed', 'returned', 'expired', 'closed')),
   returned_at TIMESTAMPTZ,
   reported_by UUID REFERENCES users(id) ON DELETE SET NULL,
   expires_at TIMESTAMPTZ DEFAULT NOW() + INTERVAL '30 days',
@@ -84,3 +84,4 @@ CREATE INDEX idx_items_type ON items(type);
 CREATE INDEX idx_items_status ON items(status);
 CREATE INDEX idx_items_category ON items(category);
 CREATE INDEX idx_items_expires_at ON items(expires_at);
+CREATE INDEX idx_items_reporter_recent ON items (reported_by, created_at DESC, id DESC);

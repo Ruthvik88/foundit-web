@@ -16,6 +16,7 @@
 - **Email notifications** when an item is claimed
 - **Image uploads** via Cloudinary
 - **Guest and account sign-in** with revocable sessions and bcrypt password hashing for accounts
+- **Shareable listing links** and a **My Activity** page for reports and claims
 - **Auto-expiry** — items expire after 30 days
 
 ---
@@ -81,6 +82,7 @@ For an existing database, apply any pending migrations in order using the backen
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/001-campus-pilot.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/002-phase-one.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/003-guest-access.sql
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/004-report-management.sql
 ```
 
 ### 3. Configure Environment
@@ -158,7 +160,12 @@ To run the API smoke script against a disposable local database, set `SMOKE_ADMI
 | GET | `/api/items` | No | List items (query: `type`, `category`, `q`, `status`) |
 | GET | `/api/items/stats` | No | Active reports and confirmed returns |
 | GET | `/api/items/:id` | No | Get single item |
+| GET | `/api/items/mine` | Session | List reports you posted (query: `limit`, `offset`) |
+| GET | `/api/items/:id/manage` | Reporter | Load report fields for editing, including the reporter’s private contact |
 | POST | `/api/items` | Account or guest session | Create item (multipart/form-data with optional `image`) |
+| PATCH | `/api/items/:id` | Reporter | Edit an unclaimed report (multipart/form-data) |
+| PATCH | `/api/items/:id/close` | Reporter | Close an unclaimed report |
+| PATCH | `/api/items/:id/renew` | Reporter | Reopen or extend an unclaimed report for 30 days |
 | GET | `/api/items/:id/suggestions` | Reporter | Recent found reports similar to the user's lost report |
 | PATCH | `/api/items/:id/claim` | Account or guest session | Verify answer, claim item, and get reporter contact details |
 | PATCH | `/api/items/:id/return` | Reporter | Confirm the handoff |
@@ -195,11 +202,11 @@ Use the repository root so the Render service has access to both `backend/` and 
 
 In Supabase, open the intended active project and choose **Connect → Session pooler**. Set the connection string and database password as `DATABASE_URL` on Render. Keep the host, port, and username together as displayed, and URL-encode reserved characters in the password. Remote PostgreSQL connections require certificate validation. Set `DATABASE_CA_CERT` if the host uses a private CA. Use the database owner or a backend role with matching table access and RLS privileges. Let Render provide `PORT`.
 
-For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database, then schedule a short posting/claiming maintenance window around the cutover. Apply any pending migrations in order: `001-campus-pilot.sql`, `002-phase-one.sql`, then `003-guest-access.sql`. Migration 002 replaces the plaintext answer column with hashes. Earlier backend builds expect that column, and existing JWT sessions will require users to sign in again after that cutover. Migration 003 enables guest identities and preserves existing accounts and reports.
+For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database and apply any pending migrations in order. Migration 002 replaces the plaintext answer column with hashes and needs a short posting and claiming maintenance window. Earlier backend builds expect that column, and existing JWT sessions require users to sign in again after that cutover. Migration 003 enables guest identities. Apply `004-report-management.sql` before deploying Phase 2 so owners can close and renew reports.
 
 Use `CLIENT_URL=https://foundit-web-murex.vercel.app` for the current split deployment. Sign-in, reporting, and claiming work independently of email settings. Keep the existing `EMAIL_USER` and `EMAIL_PASS` settings for optional Gmail delivery on a host that supports outbound Gmail SMTP. Rotate any still-active secrets that appeared in Git history. Verify read-only endpoints first, then start a guest session and submit a test report.
 
-The Render URL serves the board at `/`, moderation at `/admin`, and the API at `/api`. For a custom frontend or custom domain, set `CLIENT_URL` to its HTTPS origin. Verify `/api/health` and `/api/items?limit=1` after deploy. The second endpoint confirms that the app can query the listings table.
+The frontend serves the board at `/`, listing links at `/items/<id>`, My Activity at `/activity`, and moderation at `/admin`. Render serves the API at `/api`. For a custom frontend or custom domain, set `CLIENT_URL` to its HTTPS origin. Verify `/api/health` and `/api/items?limit=1` after deploy, then open a copied listing URL and test an owner action from My Activity.
 
 ### Backend → Railway
 

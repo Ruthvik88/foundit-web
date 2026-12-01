@@ -430,6 +430,50 @@ async function main() {
       return 'deleted';
     });
 
+  await test('Report management is owner-only and follows the report lifecycle', async () => {
+    const title = `${TAG} Manage Report ${ts}`;
+    const created = await api('POST', '/api/items', { token: tokenA, form: buildItemForm(title, 'red lanyard') });
+    const { id } = expectStatus(created.res, created.parsed, 201, 'management fixture');
+    createdItemIds.push(id);
+    const listing = `/api/items/${id}`;
+    const mine = await api('GET', '/api/items/mine?limit=1', { token: tokenA });
+    const ownerPage = expectStatus(mine.res, mine.parsed, 200, 'owner listing');
+    if (ownerPage.items[0]?.id !== id || !ownerPage.hasMore) fail('Missing latest report or next-page flag');
+    if ('contact_info' in ownerPage.items[0]) fail('Owner listing exposes private contact');
+    const ownerDetails = await api('GET', `${listing}/manage`, { token: tokenA });
+    const details = expectStatus(ownerDetails.res, ownerDetails.parsed, 200, 'owner details');
+    if (!details.contact_info || 'secret_answer_hash' in details) fail('Owner details expose the wrong fields');
+    const outsider = await api('GET', `${listing}/manage`, { token: tokenB });
+    expectStatus(outsider.res, outsider.parsed, 404, 'private owner details');
+
+    const changes = buildItemForm(`${title} edited`, '');
+    changes.set('date_reported', details.date_reported);
+    const unauthorized = await api('PATCH', listing, { token: tokenB, form: changes });
+    expectStatus(unauthorized.res, unauthorized.parsed, 404, 'other user edit');
+    const edited = await api('PATCH', listing, { token: tokenA, form: changes });
+    if (expectStatus(edited.res, edited.parsed, 200, 'owner edit').title !== `${title} edited`) fail('Title update missing');
+    changes.set('verification_question', 'What brand is it?');
+    const incomplete = await api('PATCH', listing, { token: tokenA, form: changes });
+    const validation = expectStatus(incomplete.res, incomplete.parsed, 400, 'changed question without answer');
+    if (validation.field !== 'verificationAnswer') fail('Changed question did not require a new answer');
+
+    const denied = await api('PATCH', `${listing}/close`, { token: tokenB });
+    expectStatus(denied.res, denied.parsed, 404, 'other user close');
+    const closed = await api('PATCH', `${listing}/close`, { token: tokenA });
+    if (expectStatus(closed.res, closed.parsed, 200, 'owner close').status !== 'closed') fail('Report did not close');
+    const active = await api('GET', `/api/items?q=${encodeURIComponent(title)}`);
+    if (expectStatus(active.res, active.parsed, 200, 'active filters').total !== 0) fail('Closed report still on active board');
+    const renewed = await api('PATCH', `${listing}/renew`, { token: tokenA });
+    if (expectStatus(renewed.res, renewed.parsed, 200, 'owner renew').status !== 'active') fail('Report did not reopen');
+    const publicListing = await api('GET', listing);
+    if ('contact_info' in expectStatus(publicListing.res, publicListing.parsed, 200, 'public link')) fail('Public link exposes private contact');
+    const claimed = await api('PATCH', `${listing}/claim`, { token: tokenB, body: { answer: 'red lanyard' } });
+    expectStatus(claimed.res, claimed.parsed, 200, 'existing answer after edit');
+    const blocked = await api('PATCH', `${listing}/renew`, { token: tokenA });
+    expectStatus(blocked.res, blocked.parsed, 409, 'renewal during a claim');
+    return 'edit, close, and renew verified';
+  });
+
   // Cleanup -----------------------------------------------------------------------
   console.log('\nCleaning up test items…');
   {
