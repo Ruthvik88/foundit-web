@@ -389,19 +389,18 @@ async function fetchItems(append = false) {
         params.set('offset', currentOffset);
 
         const res = await fetch(`${API_BASE}/api/items?${params.toString()}`);
+        const data = await res.json();
+        console.log('items response', data);
         if (!res.ok) throw new Error('Failed to fetch items');
 
-        const apiResponse = await res.json();
-        
-        // Handle pagination response format { items, total, hasMore }
-        let apiItems = [];
-        if (apiResponse && apiResponse.items) {
-            apiItems = apiResponse.items;
-            hasMore = apiResponse.hasMore;
-        } else if (Array.isArray(apiResponse)) {
-            apiItems = apiResponse;
-            hasMore = false; // Fallback if backend not updated yet
-        }
+        const { items: pageItems, total, hasMore: pageHasMore } = Array.isArray(data)
+            ? { items: data, hasMore: false }
+            : data ?? {};
+        const hasItemsArray = Array.isArray(pageItems);
+        const apiItems = hasItemsArray ? pageItems : [];
+        hasMore = hasItemsArray && (typeof pageHasMore === 'boolean'
+            ? pageHasMore
+            : Number.isFinite(total) && currentOffset + apiItems.length < total);
 
         const mappedItems = apiItems.map(mapItem);
 
