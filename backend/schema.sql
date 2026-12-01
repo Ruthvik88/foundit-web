@@ -37,7 +37,8 @@ CREATE TABLE items (
   contact_name TEXT NOT NULL,
   contact_info TEXT NOT NULL,
   verification_question TEXT,
-  secret_answer_hash TEXT NOT NULL,
+  secret_answer_hash TEXT CONSTRAINT items_found_answer_check CHECK (type <> 'found' OR secret_answer_hash IS NOT NULL),
+  proof_version UUID NOT NULL DEFAULT gen_random_uuid(),
   image_url TEXT,
   emoji TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'claimed', 'returned', 'expired', 'closed')),
@@ -47,11 +48,18 @@ CREATE TABLE items (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE matches (
+CREATE TABLE item_responses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   claimed_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  claimed_at TIMESTAMPTZ DEFAULT NOW()
+  claimed_at TIMESTAMPTZ DEFAULT NOW(),
+  kind TEXT NOT NULL CHECK (kind IN ('legacy', 'claim', 'sighting')),
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'rejected', 'withdrawn', 'returned')),
+  note TEXT,
+  response_contact TEXT,
+  proof_version UUID,
+  reviewed_at TIMESTAMPTZ,
+  moderation_note TEXT
 );
 
 CREATE TABLE sessions (
@@ -74,7 +82,7 @@ CREATE TABLE rate_limits (
 
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE items ENABLE ROW LEVEL SECURITY;
-ALTER TABLE matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE item_responses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE email_verifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
@@ -85,3 +93,9 @@ CREATE INDEX idx_items_status ON items(status);
 CREATE INDEX idx_items_category ON items(category);
 CREATE INDEX idx_items_expires_at ON items(expires_at);
 CREATE INDEX idx_items_reporter_recent ON items (reported_by, created_at DESC, id DESC);
+CREATE INDEX idx_items_found_event_date ON items (date_reported) WHERE type = 'found' AND status = 'active';
+CREATE UNIQUE INDEX idx_matches_one_approval ON item_responses (item_id) WHERE state = 'approved';
+CREATE UNIQUE INDEX idx_matches_open_per_responder ON item_responses (item_id, claimed_by) WHERE state IN ('pending', 'approved');
+CREATE INDEX idx_matches_responder_recent ON item_responses (claimed_by, claimed_at DESC);
+CREATE INDEX idx_matches_item ON item_responses (item_id);
+CREATE INDEX idx_matches_review_queue ON item_responses (claimed_at, id) WHERE state IN ('pending', 'approved');

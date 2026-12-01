@@ -3581,6 +3581,46 @@ dialog::backdrop {
     flex-wrap: wrap;
 }
 
+.response-note, .response-contact {
+    overflow-wrap: anywhere;
+}
+
+.response-contact a {
+    color: var(--text-main);
+    text-underline-offset: .19em;
+}
+
+.response-note {
+    white-space: pre-wrap;
+}
+
+.response-panel {
+    max-width: 38rem;
+    margin-inline: auto;
+}
+
+.response-panel :is(form, #successDoneBtn) {
+    margin-top: 1rem;
+}
+
+.response-panel fieldset {
+    min-inline-size: 0;
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.dialog-suggestions .notification-list a {
+    display: grid;
+    gap: .2rem;
+    text-align: left;
+    white-space: normal;
+}
+
+.dialog-suggestions .notification-list :is(span, small) {
+    color: var(--text-muted);
+}
+
 .profile-panel {
     max-width: 550px;
 }

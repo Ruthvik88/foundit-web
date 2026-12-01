@@ -7,13 +7,13 @@
 
 ## Features
 
-- **Report lost or found items** with photos, categories, and verification questions
+- **Report lost or found items** with photos and categories. Found reports use a private verification answer.
 - **Search & filter** by keyword, category, and item type
-- **Verification flow** — claimers must answer a secret question set by the reporter
-- **Private contact details** — shared with the other party after a claim is verified
-- **Claim activity** — arrange a handoff and confirm when an item was returned
-- **Suggested matches** — recent found reports ranked by title, category, and location
-- **Email notifications** when an item is claimed
+- **Ownership claims and finder responses** — reporters review verified claims on found items and finder notes on lost items.
+- **Private contact details** — shared with the other party during an approved handoff.
+- **Handoff activity** — approve, decline or withdraw responses, reopen a canceled handoff, or confirm the return. Moderators can dismiss responses from the review queue.
+- **Suggested matches** — found reports ranked by title, category, campus location text, and the dates of the loss and find.
+- **Optional email notifications** when a new response arrives.
 - **Image uploads** via Cloudinary
 - **Guest and account sign-in** with revocable sessions and bcrypt password hashing for accounts
 - **Shareable listing links** and a **My Activity** page for reports and claims
@@ -83,6 +83,7 @@ psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/001-campus-pilot.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/002-phase-one.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/003-guest-access.sql
 psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/004-report-management.sql
+psql -d campusclaim -v ON_ERROR_STOP=1 -f migrations/005-claim-review.sql
 ```
 
 ### 3. Configure Environment
@@ -166,9 +167,10 @@ To run the API smoke script against a disposable local database, set `SMOKE_ADMI
 | PATCH | `/api/items/:id` | Reporter | Edit an unclaimed report (multipart/form-data) |
 | PATCH | `/api/items/:id/close` | Reporter | Close an unclaimed report |
 | PATCH | `/api/items/:id/renew` | Reporter | Reopen or extend an unclaimed report for 30 days |
-| GET | `/api/items/:id/suggestions` | Reporter | Recent found reports similar to the user's lost report |
-| PATCH | `/api/items/:id/claim` | Account or guest session | Verify answer, claim item, and get reporter contact details |
-| PATCH | `/api/items/:id/return` | Reporter | Confirm the handoff |
+| GET | `/api/items/:id/suggestions` | Reporter | Rank active found reports for the lost report and explain the ranking |
+| PATCH | `/api/items/:id/claim` | Account or guest session | Verify the answer and request ownership review |
+| PATCH | `/api/items/:id/respond` | Account or guest session | Send a finder note and contact method for a lost report |
+| PATCH | `/api/items/:id/return` | Reporter | Confirm a completed handoff using its `match_id` |
 | PATCH | `/api/items/:id/expire` | Admin | Close an active report |
 | DELETE | `/api/items/:id` | Admin | Remove a report |
 
@@ -176,8 +178,13 @@ To run the API smoke script against a disposable local database, set `SMOKE_ADMI
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| GET | `/api/matches/my` | Session | Items claimed by current user |
-| GET | `/api/matches/incoming` | Session | Verified claims on the current user's reports |
+| GET | `/api/matches/my` | Session | Responses sent by the current user |
+| GET | `/api/matches/incoming` | Session | Responses on the current user's reports |
+| PATCH | `/api/matches/:id/approve` | Reporter | Approve a pending response and start a handoff |
+| PATCH | `/api/matches/:id/decline` | Reporter | Decline a pending response or cancel an approved handoff |
+| PATCH | `/api/matches/:id/withdraw` | Responder | Withdraw a response or cancel an approved handoff |
+| GET | `/api/matches/queue` | Admin | Open responses and handoffs without private contact details (query `offset`) |
+| PATCH | `/api/matches/:id/dismiss` | Admin | Dismiss a response or reopen a report with an approved handoff |
 
 ### Health
 
@@ -203,6 +210,8 @@ Use the repository root so the Render service has access to both `backend/` and 
 In Supabase, open the intended active project and choose **Connect → Session pooler**. Set the connection string and database password as `DATABASE_URL` on Render. Keep the host, port, and username together as displayed, and URL-encode reserved characters in the password. Remote PostgreSQL connections require certificate validation. Set `DATABASE_CA_CERT` if the host uses a private CA. Use the database owner or a backend role with matching table access and RLS privileges. Let Render provide `PORT`.
 
 For a fresh database apply `backend/schema.sql`. For an existing deployment, back up the database and apply any pending migrations in order. Migration 002 replaces the plaintext answer column with hashes and needs a short posting and claiming maintenance window. Earlier backend builds expect that column, and existing JWT sessions require users to sign in again after that cutover. Migration 003 enables guest identities. Apply `004-report-management.sql` before deploying Phase 2 so owners can close and renew reports.
+
+For Phase 3, use a short maintenance window for claims and activity. Apply `005-claim-review.sql` in Supabase before merging the deployment branch. It preserves existing handoffs and renames the old claims table so earlier API builds cannot expose pending response contact details. Once Render is **Live** and Vercel production is **Ready**, refresh any open FoundIt tabs and verify a finder response and a found-item claim. Backend rollbacks require the matching database schema.
 
 Use `CLIENT_URL=https://foundit-web-murex.vercel.app` for the current split deployment. Sign-in, reporting, and claiming work independently of email settings. Keep the existing `EMAIL_USER` and `EMAIL_PASS` settings for optional Gmail delivery on a host that supports outbound Gmail SMTP. Rotate any still-active secrets that appeared in Git history. Verify read-only endpoints first, then start a guest session and submit a test report.
 

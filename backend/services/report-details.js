@@ -3,16 +3,20 @@ const { prepareImage } = require('./images');
 
 const categories = ['electronics', 'clothing', 'accessories', 'keys', 'other'];
 
-function readReportDetails(body, editing = false) {
+function readReportDetails(body, type, editing = false) {
   const fields = [
     ['title', 'itemName', 'Item name', 120, true],
     ['description', 'itemDesc', 'Description', 2000, false],
     ['location', 'itemLocation', 'Location', 160, true],
     ['contact_info', 'contactInfo', 'Contact information', 254, true],
-    ['verification_question', 'verificationQuestion', 'Verification question', 240, true],
-    ['secret_answer', 'verificationAnswer', 'Verification answer', 240, !editing],
   ];
-  const details = {};
+  if (type === 'found') {
+    fields.push(
+      ['verification_question', 'verificationQuestion', 'Verification question', 240, true],
+      ['secret_answer', 'verificationAnswer', 'Verification answer', 240, !editing],
+    );
+  }
+  const details = { verification_question: null, secret_answer: null };
   if (!categories.includes(body.category)) {
     return { error: { field: 'itemCategory', error: 'Select an item category.' } };
   }

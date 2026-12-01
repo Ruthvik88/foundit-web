@@ -104,6 +104,11 @@ async function api(method, path, { token, body, form } = {}) {
   return { res, parsed: await parseBody(res) };
 }
 
+async function expectApi(code, method, path, options) {
+  const { res, parsed } = await api(method, path, options);
+  return expectStatus(res, parsed, code, path);
+}
+
 function buildItemForm(title, secretAnswer) {
   const form = new FormData();
   form.set('type', 'found');
@@ -169,7 +174,15 @@ async function main() {
       token: claimer.token, body: { answer: 'guest answer' },
     });
     const claimed = expectStatus(claim.res, claim.parsed, 200, 'guest claim');
-    if (!claimed.item.contact_info) fail('Verified guest claim did not get private contact details');
+    if (claimed.state !== 'pending' || claimed.item) fail('Guest claim should wait for review without contact details');
+    const queue = await api('GET', '/api/matches/queue', { token: claimer.token });
+    expectStatus(queue.res, queue.parsed, 403, 'guest review queue');
+    const approve = await api('PATCH', `/api/matches/${claimed.match_id}/approve`, { token: reporter.token });
+    expectStatus(approve.res, approve.parsed, 200, 'guest reporter approval');
+    const outgoing = await api('GET', '/api/matches/my', { token: claimer.token });
+    if (!expectStatus(outgoing.res, outgoing.parsed, 200, 'guest handoff')[0]?.contact_info) {
+      fail('Approved guest claim did not get reporter contact details');
+    }
 
     const moderation = await api('DELETE', `/api/items/${item.id}`, { token: reporter.token });
     expectStatus(moderation.res, moderation.parsed, 403, 'guest moderation');
@@ -327,8 +340,8 @@ async function main() {
       body: { answer: 'Blue Rocket' }, // case-insensitive match
     });
     const body = expectStatus(res, parsed, 200, 'correct answer');
-    if (!body.success) fail(`unexpected body: ${parsed.text.slice(0, 120)}`);
-    return 'claimed';
+    if (!body.success || body.state !== 'pending' || body.item) fail('Expected a private pending claim');
+    return 'pending review';
   });
 
   await test('PATCH /api/items/:id/claim own item → blocked', async () => {
@@ -468,10 +481,125 @@ async function main() {
     const publicListing = await api('GET', listing);
     if ('contact_info' in expectStatus(publicListing.res, publicListing.parsed, 200, 'public link')) fail('Public link exposes private contact');
     const claimed = await api('PATCH', `${listing}/claim`, { token: tokenB, body: { answer: 'red lanyard' } });
-    expectStatus(claimed.res, claimed.parsed, 200, 'existing answer after edit');
+    const response = expectStatus(claimed.res, claimed.parsed, 200, 'existing answer after edit');
+    const approved = await api('PATCH', `/api/matches/${response.match_id}/approve`, { token: tokenA });
+    expectStatus(approved.res, approved.parsed, 200, 'approve owner claim');
     const blocked = await api('PATCH', `${listing}/renew`, { token: tokenA });
     expectStatus(blocked.res, blocked.parsed, 409, 'renewal during a claim');
     return 'edit, close, and renew verified';
+  });
+
+  await test('Concurrent approvals reserve a report for only one claimant', async () => {
+    const guest = await expectApi(201, 'POST', '/api/auth/guest');
+    const [first, second] = await Promise.all([
+      expectApi(200, 'PATCH', `/api/items/${claimItemId}/claim`, {
+        token: guest.token, body: { answer: 'blue rocket' },
+      }),
+      expectApi(200, 'GET', '/api/matches/my', { token: tokenB })
+        .then(rows => rows.find(row => row.item_id === claimItemId)),
+    ]);
+    if (second.contact_info) fail('Reporter contact exposed before approval');
+    await expectApi(409, 'PATCH', `/api/items/${claimItemId}/claim`, {
+      token: tokenB, body: { answer: 'blue rocket' },
+    });
+    await expectApi(404, 'PATCH', `/api/matches/${first.match_id}/approve`, { token: tokenB });
+
+    const attempts = await Promise.all([first, second].map(match =>
+      api('PATCH', `/api/matches/${match.match_id}/approve`, { token: tokenA })));
+    if (attempts.map(({ res }) => res.status).sort().join(',') !== '200,409') fail('Expected a single approval');
+    const parties = await Promise.all([guest.token, tokenB].map(token => expectApi(200, 'GET', '/api/matches/my', { token })));
+    const active = parties.flat().filter(row => row.item_id === claimItemId);
+    if (active.filter(row => row.match_state === 'approved' && row.contact_info).length !== 1
+      || active.filter(row => row.match_state === 'pending' && !row.contact_info).length !== 1) {
+      fail('Only the approved claimant should see the reporter contact');
+    }
+    const returnPath = `/api/items/${claimItemId}/return`;
+    const approved = active.find(row => row.match_state === 'approved');
+    const pending = active.find(row => row.match_state === 'pending');
+    await expectApi(404, 'PATCH', returnPath, { token: tokenB, body: { match_id: approved.match_id } });
+    await expectApi(409, 'PATCH', returnPath, { token: tokenA, body: { match_id: pending.match_id } });
+    await expectApi(200, 'PATCH', returnPath, { token: tokenA, body: { match_id: approved.match_id } });
+    const settled = await expectApi(200, 'GET', '/api/matches/incoming', { token: tokenA });
+    const states = settled.filter(row => row.item_id === claimItemId).map(row => row.match_state).sort();
+    if (states.join(',') !== 'rejected,returned') fail('Return did not settle competing claims');
+  });
+
+  await test('Finder responses need no secret answer and approval gates both contact methods', async () => {
+    const form = buildItemForm(`${TAG} Lost response ${ts}`, '');
+    form.set('type', 'lost');
+    form.delete('verification_question');
+    form.delete('secret_answer');
+    const item = await expectApi(201, 'POST', '/api/items', { token: tokenA, form });
+    createdItemIds.push(item.id);
+    const path = `/api/items/${item.id}`;
+    await expectApi(409, 'PATCH', `${path}/claim`, { token: tokenB, body: { answer: 'not needed' } });
+    await expectApi(400, 'PATCH', `${path}/respond`, { token: tokenB, body: { note: 'Found a charger' } });
+    const contact = 'finder@example.test';
+    const submitted = await expectApi(200, 'PATCH', `${path}/respond`, {
+      token: tokenB, body: { note: 'I found it at the library desk.', contact },
+    });
+    const responsePath = `/api/matches/${submitted.match_id}`;
+    const incoming = async () => (await expectApi(200, 'GET', '/api/matches/incoming', { token: tokenA }))
+      .find(row => row.match_id === submitted.match_id);
+    const outgoing = async () => (await expectApi(200, 'GET', '/api/matches/my', { token: tokenB }))
+      .find(row => row.match_id === submitted.match_id);
+    const before = await incoming();
+    if (!before.note || before.responder_contact || (await outgoing()).contact_info) fail('Pending response privacy failed');
+    if ((await expectApi(200, 'GET', path)).status !== 'active') fail('Pending response removed the report from the board');
+    await expectApi(200, 'PATCH', `${responsePath}/approve`, { token: tokenA });
+    if ((await incoming()).responder_contact !== contact || !(await outgoing()).contact_info) fail('Handoff contact missing');
+    const queue = await expectApi(200, 'GET', '/api/matches/queue', { token: moderatorToken });
+    const entry = queue.responses.find(row => row.match_id === submitted.match_id);
+    if (!entry || entry.state !== 'approved' || 'note' in entry || 'responder_contact' in entry) fail('Moderator queue leaked private details');
+    await expectApi(403, 'PATCH', `${responsePath}/dismiss`, { token: tokenB });
+    await expectApi(200, 'PATCH', `${responsePath}/withdraw`, { token: tokenB });
+    const after = await outgoing();
+    if (after.match_state !== 'withdrawn' || after.contact_info || (await incoming()).responder_contact
+      || (await expectApi(200, 'GET', path)).status !== 'active') fail('Withdrawal did not reopen the report and revoke contact access');
+  });
+
+  await test('Changing proof invalidates pending claims, and moderation can reopen a handoff', async () => {
+    const form = buildItemForm(`${TAG} Changed proof ${ts}`, 'old proof');
+    const item = await expectApi(201, 'POST', '/api/items', { token: tokenA, form });
+    createdItemIds.push(item.id);
+    const path = `/api/items/${item.id}`;
+    const first = await expectApi(200, 'PATCH', `${path}/claim`, { token: tokenB, body: { answer: 'old proof' } });
+    form.set('secret_answer', 'new proof');
+    form.set('date_reported', item.date_reported);
+    await expectApi(200, 'PATCH', path, { token: tokenA, form });
+    await expectApi(409, 'PATCH', `/api/matches/${first.match_id}/approve`, { token: tokenA });
+    await expectApi(200, 'PATCH', `/api/matches/${first.match_id}/decline`, { token: tokenA });
+    const second = await expectApi(200, 'PATCH', `${path}/claim`, { token: tokenB, body: { answer: 'new proof' } });
+    await expectApi(200, 'PATCH', `/api/matches/${second.match_id}/approve`, { token: tokenA });
+    await expectApi(200, 'PATCH', `/api/matches/${second.match_id}/dismiss`, { token: moderatorToken });
+    const response = (await expectApi(200, 'GET', '/api/matches/my', { token: tokenB }))
+      .find(row => row.match_id === second.match_id);
+    if (response.match_state !== 'rejected' || !response.moderation_note || response.contact_info
+      || (await expectApi(200, 'GET', path)).status !== 'active') fail('Moderation did not reopen the report');
+  });
+
+  await test('Suggestions prefer related reports near the event date and explain the ranking', async () => {
+    async function post(type, title, date, location, token) {
+      const form = buildItemForm(title, 'fixture proof');
+      form.set('type', type);
+      form.set('date_reported', date);
+      form.set('location', location);
+      const item = await expectApi(201, 'POST', '/api/items', { token, form });
+      createdItemIds.push(item.id);
+      return item.id;
+    }
+    const lost = await post('lost', 'Cobalt headphones', '2025-02-10', 'North Library floor 2', tokenA);
+    const strong = await post('found', 'Cobalt headphones', '2025-02-11', 'North Library floor 3', tokenB);
+    const weaker = await post('found', 'Cobalt headphones', '2025-02-27', 'Sports court', tokenB);
+    const tooEarly = await post('found', 'Cobalt headphones', '2025-02-01', 'North Library floor 2', tokenB);
+    const noise = await post('found', 'Unrelated notebook', '2025-02-10', 'Sports court', tokenB);
+    const path = `/api/items/${lost}/suggestions`;
+    await expectApi(404, 'GET', path, { token: tokenB });
+    const rows = await expectApi(200, 'GET', path, { token: tokenA });
+    if (rows[0]?.id !== strong || rows[1]?.id !== weaker || rows.some(row => [tooEarly, noise].includes(row.id))
+      || !rows[0].match_reasons.includes('Similar location') || !rows[0].match_reasons.includes('Within a week')) {
+      fail('Suggestions included noise or did not rank the closer event first');
+    }
   });
 
   // Cleanup -----------------------------------------------------------------------
