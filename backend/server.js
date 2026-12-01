@@ -13,6 +13,7 @@ const matchesRoutes = require('./routes/matches');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const frontendDirectory = path.join(__dirname, '..', 'frontend');
+if (process.env.RENDER === 'true') app.set('trust proxy', 1);
 
 // ── CORS ─────────────────────────────────────────────────────────────
 const allowedOrigins = [
@@ -31,14 +32,13 @@ app.use(cors({
     // Allow requests with no origin (curl, Postman, server-to-server)
     if (!origin) return callback(null, true);
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error(`Origin ${origin} not allowed by CORS`));
+    callback(Object.assign(new Error('This website is not allowed to use the API.'), { status: 403 }));
   },
-  credentials: true,
 }));
 
 // ── Body parsers ────────────────────────────────────────────────────
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '32kb' }));
+app.use(express.urlencoded({ extended: false, limit: '32kb', parameterLimit: 20 }));
 
 // ── Health check ────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
@@ -62,14 +62,19 @@ app.use(express.static(frontendDirectory));
 
 // ── Global error handler ────────────────────────────────────────────
 app.use((err, req, res, _next) => {
-  console.error('Unhandled error:', err);
-
-  // Multer file size error
   if (err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ error: 'File too large. Maximum size is 5 MB.' });
   }
 
-  res.status(500).json({ error: err.message || 'Internal server error' });
+  if (err.name === 'MulterError') {
+    return res.status(400).json({ error: 'The report has too many fields, or one of the fields is too long.' });
+  }
+  if (err.status === 403) return res.status(403).json({ error: err.message });
+  if (err.status === 413) return res.status(413).json({ error: 'The request is too large.' });
+  if (err.status === 400) return res.status(400).json({ error: 'The request could not be read.' });
+
+  console.error('Unhandled request error:', err.code || err.name);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 // ── Auto-expire job ─────────────────────────────────────────────────
@@ -84,7 +89,19 @@ async function expireOldItems() {
       console.log(`⏰  Auto-expired ${result.rowCount} item(s)`);
     }
   } catch (err) {
-    console.error('Auto-expire job error:', err);
+    console.error('Auto-expire job error:', err.code || err.name);
+  }
+}
+
+async function pruneExpiredAuthData() {
+  try {
+    await Promise.all([
+      pool.query('DELETE FROM sessions WHERE expires_at <= NOW()'),
+      pool.query('DELETE FROM email_verifications WHERE expires_at <= NOW()'),
+      pool.query('DELETE FROM rate_limits WHERE expires_at <= NOW()'),
+    ]);
+  } catch (err) {
+    console.error('Auth cleanup error:', err.code || err.name);
   }
 }
 
@@ -92,11 +109,12 @@ async function expireOldItems() {
 async function start() {
   // Verify database connection
   try {
-    await pool.query('SELECT NOW()');
+    await pool.query('SELECT returned_at, secret_answer_hash FROM items LIMIT 0');
+    await pool.query('SELECT token_hash FROM sessions LIMIT 0');
     console.log('🗄️  Database connected');
   } catch (err) {
-    console.error('❌  Database connection failed:', err.message);
-    console.error('   Make sure DATABASE_URL is set and PostgreSQL is running');
+    console.error('Database startup check failed:', err.code || err.name);
+    console.error('Check DATABASE_URL, database TLS, and the migrations in backend/migrations.');
     process.exit(1);
   }
 
@@ -106,6 +124,8 @@ async function start() {
   // Run expire job once on startup, then every 24 hours
   expireOldItems();
   setInterval(expireOldItems, TWENTY_FOUR_HOURS);
+  pruneExpiredAuthData();
+  setInterval(pruneExpiredAuthData, 60 * 60 * 1000);
 
   app.listen(PORT, () => {
     console.log(`\n🚀  CampusClaim API running on http://localhost:${PORT}`);

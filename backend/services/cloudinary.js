@@ -21,9 +21,8 @@ if (isConfigured) {
  * Upload an image buffer to Cloudinary.
  * Returns the secure URL, or null if Cloudinary is not configured.
  */
-async function uploadImage(fileBuffer, originalName) {
+async function uploadImage(fileBuffer) {
   if (!isConfigured) {
-    console.log('Cloudinary not configured, skipping upload for:', originalName);
     return null;
   }
 
@@ -32,9 +31,7 @@ async function uploadImage(fileBuffer, originalName) {
       {
         folder: 'campusclaim',
         resource_type: 'image',
-        transformation: [
-          { width: 800, height: 800, crop: 'limit', quality: 'auto' },
-        ],
+        timeout: 15000,
       },
       (error, result) => {
         if (error) {

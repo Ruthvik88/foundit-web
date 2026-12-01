@@ -24,7 +24,7 @@ router.get('/my', requireAuth, async (req, res) => {
 
     res.set('Cache-Control', 'private, no-store').json(result.rows);
   } catch (err) {
-    console.error('GET /api/matches/my error:', err);
+    console.error('GET /api/matches/my error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch your claims' });
   }
 });
@@ -53,7 +53,7 @@ router.get('/incoming', requireAuth, async (req, res) => {
 
     res.set('Cache-Control', 'private, no-store').json(result.rows);
   } catch (err) {
-    console.error('GET /api/matches/incoming error:', err);
+    console.error('GET /api/matches/incoming error:', err.code || err.name);
     res.status(500).json({ error: 'Failed to fetch incoming claims' });
   }
 });
