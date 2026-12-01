@@ -9,285 +9,158 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
 </head>
 
 <body>
-    <!-- Global Header Navigation -->
     <header class="global-header">
         <div class="header-container">
-            <div class="logo" onclick="showView('main')" style="cursor: pointer;">
+            <a href="/" class="logo" data-nav="main" aria-label="FoundIt home">
                 <span class="logo-text">FoundIt</span>
-            </div>
-            <nav class="main-nav">
-                <a href="#" class="nav-link active" data-nav="main">Home</a>
-                <a href="#" class="nav-link" id="navReportBtn">Report</a>
-                <a href="#" class="nav-link" data-nav="review-claims" id="navReviewClaimsBtn" style="display: none;">Review Claims</a>
+            </a>
+            <nav class="main-nav" aria-label="Main navigation">
+                <a href="/" class="nav-link active" data-nav="main" aria-current="page">Board</a>
+                <a href="/activity" class="nav-link activity-nav-link" data-nav="activity">
+                    My Activity <span class="notification-badge" id="notificationBadge" hidden></span>
+                </a>
             </nav>
             <div class="header-right">
-                <button class="icon-btn" aria-label="Claim activity" id="notificationBellBtn" style="position: relative;">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                    <span class="notification-badge" id="notificationBadge" style="display: none;">0</span>
-                </button>
                 <div id="authArea">
-                    <button class="auth-btn" id="signInBtn">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                    </button>
+                    <button class="auth-btn" id="signInBtn" type="button">Sign in</button>
                 </div>
             </div>
         </div>
     </header>
 
-    <div class="app-container">
-        <!-- Main View (Home) -->
-        <div id="main-view" class="view-container active-view">
-            
-            <!-- Hero Section -->
-            <section class="hero-section">
-                <div class="hero-content">
-                    <h1 class="hero-title">Helpful, Honest, Communal.<br>Let's find what you lost.</h1>
-                    <div class="search-bar hero-search">
-                        <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                            stroke-linejoin="round">
-                            <circle cx="11" cy="11" r="8"></circle>
-                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                        </svg>
-                        <input type="search" id="searchInput" aria-label="Search item reports" maxlength="200" placeholder="Search by item or location...">
+    <main class="app-container">
+        <section id="main-view" class="view-container active-view board-view" aria-labelledby="boardTitle">
+            <div class="board-intro">
+                <div>
+                    <h1 id="boardTitle" tabindex="-1">Campus lost &amp; found</h1>
+                </div>
+                <button class="board-primary" id="reportItemBtn" type="button">
+                    <span aria-hidden="true">+</span> Report an item
+                </button>
+            </div>
+            <div class="board-controls">
+                <div class="board-search">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg>
+                    <label class="sr-only" for="searchInput">Search item reports</label>
+                    <input type="search" id="searchInput" maxlength="200" placeholder="Search by item or location">
+                </div>
+                <div class="board-filters">
+                    <div id="typeTabs" class="board-type-tabs" role="group" aria-label="Report type">
+                        <button class="tab-btn active" type="button" data-tab="all" aria-pressed="true">All</button>
+                        <button class="tab-btn" type="button" data-tab="lost" aria-pressed="false">Lost</button>
+                        <button class="tab-btn" type="button" data-tab="found" aria-pressed="false">Found</button>
                     </div>
+                    <div class="board-filter-actions">
+                        <label class="sr-only" for="categoryFilter">Category</label>
+                        <select id="categoryFilter">
+                            <option value="all">All categories</option>
+                            <option value="electronics">Electronics</option>
+                            <option value="clothing">Clothing</option>
+                            <option value="accessories">Accessories</option>
+                            <option value="keys">Keys &amp; IDs</option>
+                            <option value="other">Other</option>
+                        </select>
+                        <button class="board-secondary" id="advancedFiltersBtn" type="button" aria-controls="advancedFilters" aria-expanded="false">
+                            More filters
+                        </button>
+                    </div>
+                </div>
+                <div class="board-advanced" id="advancedFilters" hidden>
+                    <label for="locationFilter">Location
+                        <input type="search" id="locationFilter" maxlength="200" placeholder="e.g. Central Library">
+                    </label>
+                    <label for="statusFilter">Report status
+                        <select id="statusFilter">
+                            <option value="active">Active</option>
+                            <option value="all">All statuses</option>
+                            <option value="claimed">Claimed</option>
+                            <option value="returned">Returned</option>
+                            <option value="closed">Closed</option>
+                            <option value="expired">Expired</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+            <section class="board-results" aria-labelledby="resultsTitle">
+                <div class="board-results-header">
+                    <div>
+                        <h2 id="resultsTitle">Reports</h2>
+                        <p id="itemsAnnouncement" role="status"></p>
+                    </div>
+                    <button class="board-text-button" id="clearFiltersBtn" type="button" hidden>Clear filters</button>
+                </div>
+                <p class="board-filter-summary" id="filterSummary" hidden></p>
+                <div class="board-grid" id="itemsGrid" aria-busy="true"></div>
+                <p class="board-notice" id="loadingState" role="status" hidden>Loading reports…</p>
+                <div class="board-notice" id="emptyState" hidden>
+                    <h3>No matching reports</h3>
+                    <p>Try a different search or report the item so others can help.</p>
+                    <button class="board-secondary" type="button" data-open-report>Report an item</button>
+                </div>
+                <div class="board-notice" id="itemsError" hidden>
+                    <p role="alert" id="itemsErrorMessage"></p>
+                    <button type="button" class="board-secondary" id="retryItemsBtn">Try again</button>
+                </div>
+                <div class="board-pagination">
+                    <button id="loadMoreBtn" class="board-secondary" type="button" hidden>Load more reports</button>
                 </div>
             </section>
-
-            <!-- Stats Section -->
-            <section class="stats-section">
-                <div class="stat-card">
-                    <div class="stat-icon-bg">
-                        <!-- Placeholder illustration -->
-                        <div style="width: 80px; height: 80px; background: #e0f2fe; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 40px;">🎒</div>
-                    </div>
-                    <div class="stat-info">
-                        <h2 class="stat-num" id="stat-returned">—</h2>
-                        <h3 class="stat-title">Items Returned</h3>
-                        <p class="stat-desc">Confirmed by the reporter after handoff.</p>
-                    </div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-icon-bg">
-                        <!-- Placeholder illustration -->
-                        <div style="width: 80px; height: 80px; background: #dbeafe; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 40px;">🤝</div>
-                    </div>
-                    <div class="stat-info">
-                        <h2 class="stat-num" id="stat-active">—</h2>
-                        <h3 class="stat-title">Active Reports</h3>
-                        <p class="stat-desc">Lost and found listings still open.</p>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Filter Controls -->
-            <section class="filter-controls">
-                <div class="type-tabs" id="typeTabs" style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                    <button class="cat-btn tab-btn active" data-tab="lost">Lost</button>
-                    <button class="cat-btn tab-btn" data-tab="found">Found</button>
-                    <button class="cat-btn tab-btn" data-tab="all">All</button>
-                </div>
-                <div class="categories" id="categoryFilter">
-                    <button class="cat-btn active" data-cat="all">All Items</button>
-                    <button class="cat-btn" data-cat="electronics"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg> Electronics</button>
-                    <button class="cat-btn" data-cat="clothing"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46L16 2a8.5 8.5 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"></path></svg> Clothing</button>
-                    <button class="cat-btn" data-cat="accessories"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> Accessories</button>
-                    <button class="cat-btn" data-cat="keys"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg> Keys & IDs</button>
-                </div>
-                <div class="advanced-filters" id="advancedFilters" style="display: flex; gap: 12px; margin-top: 16px; width: 100%; flex-wrap: wrap; align-items: center;">
-                    <div class="search-bar location-filter" style="margin: 0; min-width: 200px; flex: 1;">
-                        <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                        <input type="search" id="locationFilter" aria-label="Filter reports by location" maxlength="200" placeholder="Filter by location...">
-                    </div>
-                    <div class="status-filters" id="statusFilter" style="display: flex; gap: 8px; flex-wrap: wrap;">
-                        <button class="cat-btn active" data-status="active">Active</button>
-                        <button class="cat-btn" data-status="all">All</button>
-                        <button class="cat-btn" data-status="claimed">Claimed</button>
-                        <button class="cat-btn" data-status="returned">Returned</button>
-                        <button class="cat-btn" data-status="expired">Expired</button>
-                    </div>
-                </div>
-                <button class="filter-btn" style="margin-top: 16px;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg> Filters</button>
-            </section>
-
-            <!-- Main Content -->
-            <main class="content-grid" id="itemsGrid">
-                <!-- Items injected by JS -->
-            </main>
-
-            <!-- Load More Button -->
-            <div style="text-align: center; margin: 2rem 0;">
-                <button id="loadMoreBtn" class="load-more-btn" style="display: none;">Load more</button>
-            </div>
-
-            <!-- Loading State -->
-            <div class="loading-state" id="loadingState" role="status" style="display: none;">
-                <div class="loading-spinner" aria-hidden="true"></div>
-                <p>Loading items...</p>
-            </div>
-
-            <!-- Empty State -->
-            <div class="empty-state" id="emptyState" style="display: none;">
-                <div class="empty-icon">👀</div>
-                <h3>Nothing found!</h3>
-                <p>We couldn't find any items matching your criteria.</p>
-            </div>
-            <div class="empty-state" id="itemsError" hidden>
-                <p role="alert" id="itemsErrorMessage"></p>
-                <button type="button" class="load-more-btn" id="retryItemsBtn">Try again</button>
-            </div>
-            <p class="sr-only" id="itemsAnnouncement" role="status"></p>
-
-            <!-- FAB -->
-            <button class="fab" id="fabBtn" aria-label="Submit Report">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="12" y1="5" x2="12" y2="19"></line>
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
-                </svg>
-            </button>
-        </div>
-        <!-- Campus Impact View -->
-        <section id="impact-view" class="view-container">
-            <div class="impact-header-container">
-                <h2 class="impact-hero-title">Campus Impact</h2>
-            </div>
-            <div class="impact-banner">
-                <div class="impact-banner-content">
-                    <h3 class="impact-total" id="impactReturned">—</h3>
-                    <p class="impact-desc">Confirmed returns</p>
-                </div>
-            </div>
+            <footer class="board-impact" aria-label="Campus impact">
+                <span><strong id="stat-active">—</strong> active reports</span>
+                <span><strong id="stat-returned">—</strong> confirmed returns</span>
+            </footer>
         </section>
-        
-        <!-- Profile / Activity View -->
-        <section id="profile-view" class="view-container">
-            <div class="profile-header-card">
-                <div class="profile-user-info">
+
+        <section id="profile-view" class="view-container board-view" aria-labelledby="profileTitle">
+            <div class="board-intro">
+                <div><h1 id="profileTitle" tabindex="-1">Profile</h1></div>
+            </div>
+            <div class="activity-panel profile-panel">
+                <div class="profile-identity">
                     <span class="profile-avatar" id="profileAvatar" aria-hidden="true"></span>
-                    <div class="profile-details">
-                        <h2 id="profileName">Ruthvik</h2>
-                        <p class="student-id" id="profileEmail"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> Student ID: LUM-2023-4892</p>
-                        <button class="edit-profile-btn" id="editProfileBtn">Edit Profile</button>
-                        <button type="button" class="edit-profile-btn" id="verifyEmailBtn" hidden>Verify email for notifications</button>
-                        <div id="editProfileForm" style="display: none; margin-top: 10px;">
-                            <input type="text" id="editProfileNameInput" placeholder="Your Name" style="padding: 5px; border-radius: 4px; border: 1px solid var(--border); width: 100%;">
-                            <div style="margin-top: 5px; display: flex; gap: 5px;">
-                                <button id="saveProfileBtn" style="background: var(--primary); color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">Save</button>
-                                <button id="cancelProfileBtn" style="background: var(--surface-hover); border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">Cancel</button>
-                            </div>
-                        </div>
+                    <div>
+                        <h2 id="profileName"></h2>
+                        <p id="profileEmail"></p>
+                        <button type="button" class="board-secondary" id="verifyEmailBtn" hidden>Verify email for notifications</button>
                     </div>
                 </div>
-                <div class="profile-member-since">
-                    <p class="member-label">Member since</p>
-                    <p class="member-date" id="profileMemberSince">Fall 2021</p>
-                </div>
-            </div>
-
-
-
-            <div class="profile-bottom-grid">
-                <div class="preferences-panel">
-                    <div class="panel-header-flex">
-                        <h3 class="section-title">Preferences</h3>
-                        <svg class="settings-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                    </div>
-                    <div class="pref-item">
-                        <div class="pref-info">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                            <div>
-                                <strong>Push Notifications</strong>
-                                <span>Matches for your items</span>
-                            </div>
-                        </div>
-                        <button type="button" class="toggle active" aria-label="Push notifications" disabled></button>
-                    </div>
-                    <div class="pref-item">
-                        <div class="pref-info">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-                            <div>
-                                <strong>Email Digests</strong>
-                                <span>Weekly campus finds</span>
-                            </div>
-                        </div>
-                        <button type="button" class="toggle" aria-label="Email digests" disabled></button>
-                    </div>
-                    <div class="pref-item">
-                        <div class="pref-info">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                            <div>
-                                <strong>Location Services</strong>
-                                <span>For accurate reporting</span>
-                            </div>
-                        </div>
-                        <button type="button" class="toggle active" aria-label="Location services" disabled></button>
-                    </div>
-                    <div class="pref-item">
-                        <div class="pref-info">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-                            <div>
-                                <strong>Dark Mode</strong>
-                                <span>Switch to dark theme</span>
-                            </div>
-                        </div>
-                        <button type="button" class="toggle" data-pref="darkmode" role="switch" aria-label="Dark mode" aria-checked="false"></button>
-                    </div>
-                </div>
-
-                <div class="watchlist-panel">
-                    <div class="panel-header-flex">
-                        <h3 class="section-title">My Watchlist</h3>
-                        <a href="#" class="view-all-link">View All</a>
-                    </div>
-                    
-                    <div class="watchlist-grid" id="watchlistGrid">
-                        <div class="watch-card">
-                            <div class="watch-img bg-gray"></div>
-                            <div class="watch-info">
-                                <strong>Silver MacBook Air M2</strong>
-                                <span><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg> Library, Floor 2</span>
-                            </div>
-                            <button class="bookmark-btn active"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg></button>
-                        </div>
-                        <div class="watch-card">
-                            <div class="watch-img bg-blue"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg></div>
-                            <div class="watch-info">
-                                <strong>Car Keys with Lanyard</strong>
-                                <span><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg> Student Union</span>
-                            </div>
-                            <button class="bookmark-btn active"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg></button>
-                        </div>
-                    </div>
-                    
-                    <button class="add-watchlist-btn">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                        Add Item to Watchlist
-                    </button>
+                <p id="profileEmailVerified" hidden>Email verified for claim notifications.</p>
+                <div class="profile-appearance">
+                    <span>Dark mode</span>
+                    <button type="button" class="toggle" id="darkModeBtn" role="switch" aria-label="Dark mode" aria-checked="false"></button>
                 </div>
             </div>
         </section>
 
-        <!-- Claim activity -->
-        <section id="inbox-view" class="view-container">
-            <div class="inbox-header-flex">
-                <h2 class="view-title">Claim Activity</h2>
+        <section id="activity-view" class="view-container board-view" aria-labelledby="activityTitle">
+            <div class="board-intro">
+                <div>
+                    <h1 id="activityTitle" tabindex="-1">My Activity</h1>
+                </div>
+                <button class="board-primary" type="button" data-open-report><span aria-hidden="true">+</span> Report an item</button>
             </div>
-            <h3 class="section-title">Claims on your reports</h3>
-            <div class="notification-list" id="incomingClaims" aria-live="polite"></div>
-            <h3 class="section-title">Items you've claimed</h3>
-            <div class="notification-list" id="outgoingClaims" aria-live="polite"></div>
-        </section>
-
-        <section id="claims-view" class="view-container">
-            <div class="claims-header">
-                <h2 class="view-title">Claims on Your Reports</h2>
+            <section class="activity-panel" aria-labelledby="myReportsTitle">
+                <h2 id="myReportsTitle" tabindex="-1">My reports</h2>
+                <p class="activity-status" id="myReportsStatus" role="status"></p>
+                <p class="activity-status" id="myReportsError" role="alert" hidden></p>
+                <div id="myReportsList" class="activity-rows"></div>
+                <button class="board-secondary" id="moreMyReports" type="button" hidden>Load more reports</button>
+                <button class="board-secondary" id="retryMyReports" type="button" hidden>Try again</button>
+            </section>
+            <div class="activity-claim-grid">
+                <section class="activity-panel" id="incomingActivity" aria-labelledby="incomingTitle">
+                    <h2 id="incomingTitle">Claims on your reports</h2>
+                    <div id="incomingClaims" class="activity-rows" aria-live="polite"></div>
+                </section>
+                <section class="activity-panel" aria-labelledby="outgoingTitle">
+                    <h2 id="outgoingTitle">Items you've claimed</h2>
+                    <div id="outgoingClaims" class="activity-rows" aria-live="polite"></div>
+                </section>
             </div>
-            <div class="notification-list" id="reviewClaims" aria-live="polite"></div>
         </section>
 
         <!-- Verification Page View -->
@@ -455,6 +328,7 @@
                     <div class="form-group">
                         <label for="verificationAnswer">Verification Answer</label>
                         <input type="text" id="verificationAnswer" required maxlength="240" placeholder="e.g., blue">
+                        <small id="editAnswerHint" hidden>Leave blank to keep the existing answer. A changed question needs a new answer.</small>
                     </div>
                 </div>
 
@@ -567,9 +441,8 @@
             <p id="emailVerificationStatus" role="status"></p>
             <p id="emailVerificationError" class="auth-error" role="alert" hidden></p>
         </dialog>
-    </div>
-    <script src="api-config.js"></script>
-    <script src="app.js"></script>
+    </main>
+    <script type="module" src="/app.js"></script>
 </body>
 
 </html>

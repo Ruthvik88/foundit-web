@@ -5,17 +5,25 @@
 
 const API_BASE = 'https://foundit-web.onrender.com';
 
+import { boardPath, defaultFilters, isPlainLinkClick, listingPath, readBoardFilters, readRoute } from './board-navigation.js';
+import { canManageReport, categoryLabels, escapeHtml, formatItemDate, reportStatus, renderBoardCard, renderClaims, renderOwnedReport } from './report-ui.js';
+
 // ── State ────────────────────────────────────────────────────
 let items = [];
-let activeTab = 'lost';
-let activeCategory = 'all';
-let searchQuery = '';
-let activeLocation = '';
-let activeStatus = 'active';
-let currentOffset = 0;
+let filters = readBoardFilters(location.search);
+let loadedBoardPath = null;
+let currentView = 'main';
+let currentRoute = 0;
+let listingRequest = null;
+let editingReport = null;
+let removeExistingPhoto = false;
+let ownedReports = [];
+let ownedReportsRequest = 0;
 const PAGE_SIZE = 12;
 let hasMore = false;
-let isLoadingMore = false;
+let nextBoardOffset = 0;
+let nextOwnedOffset = 0;
+let retryBoardLimit = PAGE_SIZE;
 let selectedImageFile = null;
 let activeDialogItemId = null;
 let dialogItem = null;
@@ -32,21 +40,20 @@ const mainView = document.getElementById('main-view');
 const verificationView = document.getElementById('verify-view');
 const successView = document.getElementById('success-view');
 const profileView = document.getElementById('profile-view');
-const activityView = document.getElementById('inbox-view'); // Reusing activity variable for inbox
-const reviewClaimsView = document.getElementById('claims-view');
-const impactView = document.getElementById('impact-view');
+const activityView = document.getElementById('activity-view');
 
 const itemsGrid = document.getElementById('itemsGrid');
 const emptyState = document.getElementById('emptyState');
 const loadingState = document.getElementById('loadingState');
 const tabBtns = document.querySelectorAll('.tab-btn');
-const tabIndicator = document.querySelector('.tab-indicator');
-// NOTE: category buttons are scoped to #categoryFilter so the status-filter
-// buttons (which share the .cat-btn class) don't trigger category filtering.
-const catBtns = document.querySelectorAll('#categoryFilter .cat-btn[data-cat]');
+const categoryFilter = document.getElementById('categoryFilter');
+const locationFilter = document.getElementById('locationFilter');
+const statusFilter = document.getElementById('statusFilter');
+const advancedFilters = document.getElementById('advancedFilters');
+const advancedFiltersBtn = document.getElementById('advancedFiltersBtn');
 const searchInput = document.getElementById('searchInput');
 
-const fabBtn = document.getElementById('fabBtn');
+const reportItemBtn = document.getElementById('reportItemBtn');
 const formPanel = document.getElementById('formPanel');
 const closePanelBtn = document.getElementById('closePanelBtn');
 const reportForm = document.getElementById('reportForm');
@@ -117,22 +124,6 @@ const categoryIcons = {
     'other': '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>'
 };
 
-const clockIcon = `<svg class="meta-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`;
-const pinIcon = `<svg class="meta-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>`;
-
-function escapeHtml(value = '') {
-    return String(value).replace(/[&<>"']/g, (character) => {
-        const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
-        return entities[character];
-    });
-}
-
-function formatItemDate(date, options = { month: 'short', day: 'numeric' }) {
-    const value = new Date((date || '').slice(0, 10) + 'T00:00:00Z');
-    return Number.isFinite(value.getTime())
-        ? value.toLocaleDateString('en-US', { ...options, timeZone: 'UTC' })
-        : 'Date unavailable';
-}
 
 function getDialogAction(item) {
     if (item.type === 'lost') {
@@ -164,7 +155,7 @@ function mapItem(apiItem) {
         icon: apiItem.emoji,
         image: apiItem.image_url,
         question: apiItem.verification_question,
-        status: apiItem.status,
+        status: reportStatus(apiItem),
         variance: Math.floor(Math.random() * 3) + 1,
     };
 }
@@ -224,7 +215,7 @@ function updateAuthUI() {
                 <button class="auth-signout" id="signOutBtn" type="button">Sign out</button>
             </div>
         `;
-        document.getElementById('profileTriggerBtn').addEventListener('click', () => showView('profile'));
+        document.getElementById('profileTriggerBtn').addEventListener('click', () => navigateTo('profile'));
         document.getElementById('signOutBtn').addEventListener('click', signOut);
         renderProfile();
     } else {
@@ -246,70 +237,17 @@ function updateAuthUI() {
 
 function renderProfile() {
     if (!currentUser) return;
+    profileName.textContent = currentUser.name || 'Guest';
+    profileEmail.textContent = currentUser.email || 'Temporary guest session';
+    profileAvatar.textContent = profileName.textContent.trim().split(/\s+/)
+        .slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
 
-    if (profileName) profileName.textContent = currentUser.name || 'Student';
-    if (profileEmail) {
-        profileEmail.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round">
-                <path d="M4 4h16v16H4z"></path>
-                <path d="m22 6-10 7L2 6"></path>
-            </svg>
-            ${escapeHtml(currentUser.email || 'Temporary guest session')}
-        `;
-    }
     verifyEmailBtn.hidden = !currentUser.email || currentUser.emailVerified;
-    if (profileAvatar) {
-        profileAvatar.textContent = (currentUser.name || 'Student').trim().split(/\s+/)
-            .slice(0, 2).map(word => Array.from(word)[0] || '').join('').toUpperCase();
-    }
-
-    const profileMemberSince = document.getElementById('profileMemberSince');
-    if (profileMemberSince) {
-        profileMemberSince.textContent = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    }
-
-    // Load preferences
-    document.querySelectorAll('.toggle[data-pref]').forEach(toggle => {
-        const prefName = toggle.dataset.pref;
-        const val = localStorage.getItem(`cc_pref_${prefName}`);
-        if (val === 'true' || (val === null && prefName !== 'darkmode')) {
-            toggle.classList.add('active'); // default true except darkmode
-        } else {
-            toggle.classList.remove('active');
-        }
-        toggle.setAttribute('aria-checked', String(toggle.classList.contains('active')));
-    });
-
-    // Render Watchlist
-    const watchlistGrid = document.getElementById('watchlistGrid');
-    if (watchlistGrid) {
-        let watchlist = [];
-        try { watchlist = JSON.parse(localStorage.getItem('cc_watchlist')) || []; } catch(e){}
-        
-        if (watchlist.length === 0) {
-            watchlistGrid.innerHTML = '<p>No items in your watchlist yet.</p>';
-        } else {
-            watchlistGrid.innerHTML = '';
-            watchlist.forEach(id => {
-                const item = items.find(i => i.id === id);
-                if (!item) return;
-                
-                const card = document.createElement('div');
-                card.className = 'watch-card';
-                card.innerHTML = `
-                    <div class="watch-img bg-gray" style="display:flex;align-items:center;justify-content:center;font-size:1.5rem;">${item.emoji||''}</div>
-                    <div class="watch-info">
-                        <strong>${escapeHtml(item.name)}</strong>
-                        <span><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg> ${escapeHtml(item.location)}</span>
-                    </div>
-                    <button class="remove-watch-btn" data-id="${item.id}" style="border:none;background:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;text-decoration:underline;">Remove</button>
-                `;
-                watchlistGrid.appendChild(card);
-            });
-        }
-    }
+    document.getElementById('profileEmailVerified').hidden = !currentUser.emailVerified;
+    const darkMode = document.documentElement.dataset.theme === 'dark';
+    const toggle = document.getElementById('darkModeBtn');
+    toggle.classList.toggle('active', darkMode);
+    toggle.setAttribute('aria-checked', String(darkMode));
 }
 
 async function checkAuth() {
@@ -362,8 +300,10 @@ function signOut() {
     activeVerifyItem = null;
     successContactValue.textContent = '';
     emailContactBtn.removeAttribute('href');
-    closeItemDialog();
-    showView('main');
+    hideItemDialog();
+    resetOwnedReports();
+    configureReportForm();
+    navigateTo('main');
     updateAuthUI();
     showToast('Signed out');
     fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', headers })
@@ -424,6 +364,7 @@ function completeSignIn(data) {
     closeAuthModal(true);
     updateAuthUI();
     if (pendingAuthAction) resumeAuthAction();
+    else if (['activity', 'profile'].includes(readRoute(location.pathname).view)) renderLocation(true);
     else document.getElementById('profileTriggerBtn')?.focus();
 }
 
@@ -431,6 +372,7 @@ function recoverSignIn(error, resume) {
     if (error.status !== 401) return false;
     clearToken();
     currentUser = null;
+    resetOwnedReports();
     updateAuthUI();
     pendingAuthAction = resume;
     openAuthModal();
@@ -438,79 +380,115 @@ function recoverSignIn(error, resume) {
 }
 
 // ── API Calls ────────────────────────────────────────────────
-async function fetchItems(append = false) {
+async function fetchItems(append = false, requestedLimit = PAGE_SIZE) {
     clearTimeout(debounceTimer);
     listRequest?.abort();
     const request = new AbortController();
     listRequest = request;
-    const offset = append ? currentOffset + PAGE_SIZE : 0;
+    const offset = append ? nextBoardOffset : 0;
+    const requestedPath = boardPath(filters);
+    const limit = Math.max(1, Math.min(requestedLimit, 100));
     const loadBtn = document.getElementById('loadMoreBtn');
     const errorState = document.getElementById('itemsError');
-    const announcement = document.getElementById('itemsAnnouncement');
     errorState.hidden = true;
-    emptyState.style.display = 'none';
-    loadingState.style.display = append ? 'none' : 'block';
+    emptyState.hidden = true;
+    loadingState.hidden = append;
     itemsGrid.setAttribute('aria-busy', 'true');
-    isLoadingMore = append;
     loadBtn.disabled = true;
     if (append) loadBtn.textContent = 'Loading…';
 
     try {
-        const params = new URLSearchParams();
-        if (activeTab !== 'all') params.set('type', activeTab);
-        if (activeCategory !== 'all') params.set('category', activeCategory);
-        if (searchQuery.trim()) params.set('q', searchQuery.trim());
-        if (activeLocation.trim()) params.set('location', activeLocation.trim());
-        params.set('status', activeStatus);
-        
-        params.set('limit', PAGE_SIZE);
-        params.set('offset', offset);
-
-        const res = await fetch(`${API_BASE}/api/items?${params.toString()}`, { signal: request.signal });
+        const params = new URLSearchParams(requestedPath.split('?')[1] || '');
+        params.set('limit', String(limit));
+        params.set('offset', String(offset));
+        const res = await fetch(`${API_BASE}/api/items?${params}`, { signal: request.signal });
         if (!res.ok) throw new Error('Failed to fetch items');
         const data = await res.json();
-        if (listRequest !== request || request.signal.aborted) return;
+        if (listRequest !== request || request.signal.aborted) return false;
 
         const { items: pageItems, total, hasMore: pageHasMore } = Array.isArray(data)
             ? { items: data, hasMore: false }
             : data ?? {};
         if (!Array.isArray(pageItems)) throw new Error('Invalid item response');
-        const mappedItems = pageItems.map(mapItem);
-        hasMore = typeof pageHasMore === 'boolean'
-            ? pageHasMore
-            : Number.isFinite(total) && offset + pageItems.length < total;
-        currentOffset = offset;
-        items = append ? [...items, ...mappedItems] : mappedItems;
-        
-        const statsSection = document.querySelector('.stats-section');
-        if (statsSection) {
-            statsSection.style.display = searchQuery.trim() ? 'none' : '';
-        }
 
-        renderItems();
-        loadBtn.style.display = hasMore ? 'inline-block' : 'none';
-        announcement.textContent = items.length ? `${items.length} reports shown.` : 'No matching reports.';
+        const previousIds = new Set(append ? items.map(item => item.id) : []);
+        const mapped = pageItems.map(mapItem).filter(item => !previousIds.has(item.id));
+        nextBoardOffset = offset + pageItems.length;
+        hasMore = pageItems.length > 0 && (typeof pageHasMore === 'boolean'
+            ? pageHasMore
+            : Number.isFinite(total) && nextBoardOffset < total);
+        loadedBoardPath = requestedPath;
+        items = append ? [...items, ...mapped] : mapped;
+        renderItems(append ? mapped : null);
+        loadBtn.hidden = !hasMore;
+        const count = Number.isFinite(total) && total >= items.length ? total : items.length;
+        const summary = count === 1 ? '1 report' : `${count} reports`;
+        document.getElementById('itemsAnnouncement').textContent = hasMore ? `Showing ${items.length} of ${summary}` : summary;
+        return true;
     } catch {
-        if (listRequest !== request || request.signal.aborted) return;
+        if (listRequest !== request || request.signal.aborted) return false;
         retryAppend = append;
-        loadBtn.style.display = 'none';
+        retryBoardLimit = limit;
+        loadBtn.hidden = true;
         document.getElementById('itemsErrorMessage').textContent = append
             ? 'Could not load more reports. Try again.'
             : 'Could not load reports for these filters. Try again.';
         errorState.hidden = false;
+        return false;
     } finally {
         if (listRequest === request && !request.signal.aborted) {
             listRequest = null;
-            loadingState.style.display = 'none';
+            loadingState.hidden = true;
             itemsGrid.setAttribute('aria-busy', 'false');
             loadBtn.disabled = false;
-            loadBtn.textContent = 'Load more';
-            isLoadingMore = false;
+            loadBtn.textContent = 'Load more reports';
         }
     }
 }
 
-function scheduleReportSearch() {
+function syncFilterSummary() {
+    const summary = [
+        filters.type !== 'all' ? filters.type === 'lost' ? 'Lost reports' : 'Found reports' : '',
+        categoryLabels[filters.category] || '',
+        filters.status !== 'active' ? statusFilter.selectedOptions[0]?.textContent : '',
+        filters.location.trim(),
+        filters.q.trim() ? `Search “${filters.q.trim()}”` : '',
+    ].filter(Boolean);
+    const filterSummary = document.getElementById('filterSummary');
+    filterSummary.textContent = summary.join(' · ');
+    filterSummary.hidden = summary.length === 0;
+    document.getElementById('clearFiltersBtn').hidden = summary.length === 0;
+}
+
+function syncBoardControls() {
+    searchInput.value = filters.q;
+    categoryFilter.value = filters.category;
+    locationFilter.value = filters.location;
+    statusFilter.value = filters.status;
+    for (const button of tabBtns) {
+        const selected = button.dataset.tab === filters.type;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+    }
+    if (filters.location || filters.status !== 'active') setAdvancedFilters(true);
+    syncFilterSummary();
+}
+
+function setAdvancedFilters(open) {
+    advancedFilters.hidden = !open;
+    advancedFiltersBtn.setAttribute('aria-expanded', String(open));
+}
+
+function updateBoardFilters(changes, debounce = false) {
+    Object.assign(filters, changes);
+    syncFilterSummary();
+    if (readRoute(location.pathname).view === 'main') {
+        history.replaceState({ ...history.state, scroll: 0 }, '', boardPath(filters));
+    }
+    if (!debounce) {
+        fetchItems();
+        return;
+    }
     listRequest?.abort();
     document.getElementById('loadMoreBtn').disabled = true;
     clearTimeout(debounceTimer);
@@ -529,14 +507,15 @@ async function readResponse(response, fallback) {
     return data;
 }
 
-async function createItem(formData) {
-    const res = await fetch(`${API_BASE}/api/items`, {
-        method: 'POST',
+async function saveItem(formData, id) {
+    const path = id ? `/items/${encodeURIComponent(id)}` : '/items';
+    const res = await fetch(`${API_BASE}/api${path}`, {
+        method: id ? 'PATCH' : 'POST',
         headers: authHeaders(),
         body: formData,
     });
 
-    return readResponse(res, 'Could not submit the report. Try again.');
+    return readResponse(res, 'Could not save the report. Try again.');
 }
 
 async function claimItem(itemId, answer) {
@@ -561,67 +540,157 @@ async function readApi(path, method = 'GET', body) {
     return readResponse(response, 'Could not complete this request. Try again.');
 }
 
-function renderClaims(list, claims, incoming) {
-    if (!claims.length) {
-        list.textContent = incoming ? 'No claims on your reports yet.' : "You haven’t claimed any items yet.";
-        return;
-    }
-    list.innerHTML = claims.map(claim => {
-        const pending = claim.status === 'claimed';
-        const contact = incoming ? claim.claimed_by_email : claim.contact_info;
-        const status = pending ? 'Ready for handoff' : claim.status === 'returned' ? 'Returned' : 'Closed';
-        const contactName = incoming ? claim.claimed_by_name : claim.contact_name;
-        const handoffNote = incoming && !contact
-            ? 'The claimant can reach you using the contact details on your report.'
-            : `Arrange the handoff${contactName ? ` with ${escapeHtml(contactName)}` : ''}.`;
-        return `
-            <article class="notification-card">
-                <div class="notif-content">
-                    <div class="notif-header">
-                        <h4>${escapeHtml(claim.title)}</h4>
-                        <span class="notif-time">${status}</span>
-                    </div>
-                    ${pending ? `<p>${handoffNote}</p>` : ''}
-                    ${pending && contact ? `<p>Contact: ${escapeHtml(contact)}</p>` : ''}
-                    ${pending && incoming ? `<button type="button" class="notif-action-btn primary"
-                        data-return-item="${escapeHtml(claim.id)}">Mark as returned</button>` : ''}
-                </div>
-            </article>`;
-    }).join('');
-}
-
 async function loadClaimActivity(showLoading = false) {
     const request = ++activityRequest;
     const incoming = document.getElementById('incomingClaims');
     const outgoing = document.getElementById('outgoingClaims');
-    const review = document.getElementById('reviewClaims');
     const badge = document.getElementById('notificationBadge');
     if (!currentUser) {
-        badge.style.display = 'none';
-        [incoming, outgoing, review].forEach(list => list.replaceChildren());
+        badge.hidden = true;
+        [incoming, outgoing].forEach(list => list.replaceChildren());
         return;
     }
-    if (showLoading) [incoming, outgoing, review].forEach(list => { list.textContent = 'Loading claims…'; });
+    if (showLoading) [incoming, outgoing].forEach(list => { list.textContent = 'Loading claims…'; });
 
     await Promise.all([
         readApi('matches/incoming').then(claims => {
             if (request !== activityRequest) return;
             renderClaims(incoming, claims, true);
-            renderClaims(review, claims, true);
             const pending = new Set(claims.filter(claim => claim.status === 'claimed').map(claim => claim.id)).size;
             badge.textContent = pending;
-            badge.style.display = pending ? 'flex' : 'none';
+            badge.hidden = pending === 0;
         }).catch(() => {
             if (request !== activityRequest) return;
-            badge.style.display = 'none';
-            incoming.textContent = review.textContent = 'Could not load claims on your reports.';
+            badge.hidden = true;
+            incoming.innerHTML = 'Could not load claims on your reports. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
         }),
         readApi('matches/my').then(claims => {
             if (request === activityRequest) renderClaims(outgoing, claims, false);
         }).catch(() => {
-            if (request === activityRequest) outgoing.textContent = 'Could not load the items you claimed.';
+            if (request === activityRequest) {
+                outgoing.innerHTML = 'Could not load the items you claimed. <button class="board-text-button" type="button" data-retry-claims>Try again</button>';
+            }
         }),
     ]);
+}
+
+function renderOwnedReports() {
+    const list = document.getElementById('myReportsList');
+    list.innerHTML = ownedReports.map(renderOwnedReport).join('');
+    document.getElementById('myReportsStatus').textContent = ownedReports.length
+        ? ''
+        : 'You haven’t posted a report yet.';
+}
+
+async function loadOwnedReports(append = false) {
+    if (!currentUser) return;
+    const request = ++ownedReportsRequest;
+    const token = getToken();
+    const status = document.getElementById('myReportsStatus');
+    const error = document.getElementById('myReportsError');
+    const retry = document.getElementById('retryMyReports');
+    const more = document.getElementById('moreMyReports');
+    status.textContent = append ? 'Loading more reports…' : 'Loading your reports…';
+    error.hidden = true;
+    retry.hidden = true;
+    more.disabled = true;
+
+    try {
+        // Keep all loaded rows when the user revisits the activity page.
+        const limit = append ? PAGE_SIZE : Math.max(PAGE_SIZE, Math.min(ownedReports.length, 99));
+        const offset = append ? nextOwnedOffset : 0;
+        const data = await readApi(`items/mine?limit=${limit}&offset=${offset}`);
+        if (request !== ownedReportsRequest || token !== getToken()) return;
+        if (!Array.isArray(data.items)) throw new Error('Invalid report response');
+        nextOwnedOffset = offset + data.items.length;
+        if (append) {
+            const ids = new Set(ownedReports.map(report => report.id));
+            const additions = data.items.filter(report => !ids.has(report.id));
+            ownedReports.push(...additions);
+            document.getElementById('myReportsList')
+                .insertAdjacentHTML('beforeend', additions.map(renderOwnedReport).join(''));
+            status.textContent = '';
+        } else {
+            ownedReports = data.items;
+            renderOwnedReports();
+        }
+        more.hidden = !data.hasMore;
+    } catch (err) {
+        if (request !== ownedReportsRequest || token !== getToken()) return;
+        if (recoverSignIn(err, () => enterActivity())) return;
+        status.textContent = '';
+        error.textContent = append ? 'Could not load more of your reports.' : 'Could not load your reports.';
+        error.hidden = false;
+        retry.dataset.append = String(append);
+        retry.hidden = false;
+        more.hidden = true;
+    } finally {
+        if (request === ownedReportsRequest) more.disabled = false;
+    }
+}
+
+function refreshOwnedReport(item) {
+    const index = ownedReports.findIndex(report => report.id === item.id);
+    if (index < 0) return;
+    ownedReports[index] = item;
+    const row = document.querySelector(`[data-report-id="${CSS.escape(item.id)}"]`)?.closest('.activity-row');
+    if (row) row.outerHTML = renderOwnedReport(item);
+    else renderOwnedReports();
+}
+
+function resetOwnedReports() {
+    ownedReportsRequest++;
+    ownedReports = [];
+    nextOwnedOffset = 0;
+    document.getElementById('myReportsList').replaceChildren();
+    document.getElementById('myReportsStatus').textContent = '';
+    for (const id of ['myReportsError', 'moreMyReports', 'retryMyReports']) {
+        document.getElementById(id).hidden = true;
+    }
+}
+
+function enterActivity() {
+    loadOwnedReports();
+    loadClaimActivity(true);
+}
+
+async function manageReport(button) {
+    const { reportId: id, reportAction: action } = button.dataset;
+    if (!requireAuthAction('manage your reports')) return;
+    if (action === 'close' && !window.confirm('Close this report and remove it from active results? You can renew it later.')) return;
+    button.disabled = true;
+    const token = getToken();
+    const error = document.getElementById('myReportsError');
+    error.hidden = true;
+    try {
+        if (action === 'edit') {
+            const item = await readApi(`items/${id}/manage`);
+            if (token !== getToken() || currentView !== 'activity') return;
+            if (!canManageReport(reportStatus(item))) throw new Error('This report already has a claim. Open claim activity to manage the handoff.');
+            openEditPanel(item);
+            return;
+        }
+
+        const item = await readApi(`items/${id}/${action}`, 'PATCH');
+        if (token !== getToken()) return;
+        refreshOwnedReport(item);
+        document.getElementById('myReportsStatus').textContent = action === 'renew'
+            ? `Report renewed. Expires ${formatItemDate(item.expires_at)}.`
+            : 'Report closed. You can renew it at any time.';
+        if (currentView === 'activity' && !button.isConnected) {
+            const selector = `[data-report-action="renew"][data-report-id="${CSS.escape(id)}"]`;
+            (document.querySelector(selector) || document.getElementById('myReportsTitle')).focus({ preventScroll: true });
+        }
+        fetchItems(false, Math.max(items.length, PAGE_SIZE));
+        updateStats();
+    } catch (err) {
+        if (token !== getToken()) return;
+        if (recoverSignIn(err, () => navigateTo('activity'))) return;
+        error.textContent = err.message;
+        error.hidden = false;
+    } finally {
+        if (button.isConnected) button.disabled = false;
+    }
 }
 
 async function confirmReturn(button) {
@@ -629,7 +698,8 @@ async function confirmReturn(button) {
     if (!window.confirm('Has this item been handed back to its owner?')) return;
     button.disabled = true;
     try {
-        await readApi(`items/${button.dataset.returnItem}/return`, 'PATCH');
+        const item = await readApi(`items/${button.dataset.returnItem}/return`, 'PATCH');
+        refreshOwnedReport(item);
         if (itemDialog.contains(button)) closeItemDialog();
         showToast('Item marked as returned.');
         loadClaimActivity();
@@ -643,102 +713,53 @@ async function confirmReturn(button) {
 }
 
 // ── Initialize ───────────────────────────────────────────────
-async function init() {
-    localStorage.removeItem('cc_token'); // Clear sessions issued by the previous release.
-    if (localStorage.getItem('cc_pref_darkmode') === 'true') {
-        document.documentElement.setAttribute('data-theme', 'dark');
-    }
+function init() {
+    localStorage.removeItem('cc_token'); // Clear tokens issued by the previous release.
+    if (localStorage.getItem('cc_pref_darkmode') === 'true') document.documentElement.dataset.theme = 'dark';
+
+    history.scrollRestoration = 'manual';
+    syncBoardControls();
+    configureReportForm();
     setupEventListeners();
-    fetchItems();
+    window.addEventListener('popstate', () => renderLocation());
     updateStats();
-    await checkAuth();
+
+    const route = readRoute(location.pathname);
+    if (route.view === 'main') renderLocation();
+    checkAuth().then(() => {
+        if (route.view !== 'main' && readRoute(location.pathname).view === route.view) renderLocation();
+    });
 }
 
-// ── Render Logic ─────────────────────────────────────────────
-function renderItems() {
-    itemsGrid.innerHTML = '';
-
-    // Items already filtered server-side; just render them
-    const filteredItems = items;
-
-    if (filteredItems.length === 0) {
-        itemsGrid.style.display = 'none';
-        emptyState.style.display = 'block';
-    } else {
-        itemsGrid.style.display = 'grid';
-        emptyState.style.display = 'none';
-
-        filteredItems.forEach((item, index) => {
-            const card = document.createElement('div');
-            card.className = `item-card`;
-            card.tabIndex = 0;
-            card.setAttribute('role', 'button');
-            card.setAttribute('aria-label', `Open details for ${item.name}`);
-            card.style.animationDelay = `${index * 0.05}s`;
-
-            const dateStr = formatItemDate(item.date);
-            const cardMedia = item.image
-                ? `<div class="item-photo"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}"></div>`
-                : `<div class="item-icon-wrapper">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
-
-            card.innerHTML = `
-                <div class="item-card-image-container">
-                    ${cardMedia}
-                    <div class="item-status ${item.type}">${escapeHtml(item.type)}${item.status === 'active' ? '' : ` · ${escapeHtml(item.status)}`}</div>
-                </div>
-                <div class="item-card-content">
-                    <h3 class="item-title">${escapeHtml(item.name)}</h3>
-                    <p class="item-desc">${escapeHtml(item.description)}</p>
-                    
-                    <div class="item-meta">
-                        <div class="meta-row">
-                            ${pinIcon}
-                            <span>${escapeHtml(item.location)}</span>
-                        </div>
-                        <div class="meta-row">
-                            ${clockIcon}
-                            <span>${dateStr}</span>
-                        </div>
-                    </div>
-                </div>
-            `;
-
-            card.addEventListener('click', () => openItemDialog(item));
-            card.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openItemDialog(item);
-                }
-            });
-
-            itemsGrid.appendChild(card);
-        });
-    }
+function renderItems(appended = null) {
+    const cards = (appended || items)
+        .map(item => renderBoardCard(item, categoryIcons[item.category] || categoryIcons.other)).join('');
+    if (appended) itemsGrid.insertAdjacentHTML('beforeend', cards);
+    else itemsGrid.innerHTML = cards;
+    emptyState.hidden = items.length > 0;
 }
 
 async function updateStats() {
-    const counters = [statActive, statReturned, document.getElementById('impactReturned')];
     try {
         const { active, returned } = await readApi('items/stats');
-        [active, returned, returned].forEach((count, index) => {
-            counters[index].textContent = count.toLocaleString();
-        });
-    } catch (_) {
-        counters.forEach(counter => { counter.textContent = '—'; });
+        statActive.textContent = active.toLocaleString();
+        statReturned.textContent = returned.toLocaleString();
+    } catch {
+        statActive.textContent = '—';
+        statReturned.textContent = '—';
     }
 }
 
 // ── Event Listeners ──────────────────────────────────────────
 function setupEventListeners() {
-    const filterButtons = document.querySelectorAll('.tab-btn[data-tab], .cat-btn[data-cat], .cat-btn[data-status], .auth-tab-btn');
     function selectButton(buttons, selected) {
         buttons.forEach(button => {
-            const active = selected ? button === selected : button.classList.contains('active');
+            const active = button === selected;
             button.classList.toggle('active', active);
             button.setAttribute('aria-pressed', String(active));
         });
     }
-    selectButton(filterButtons);
+
     for (const [dialog, close] of [
         [formPanel, closePanel], [itemDialog, closeItemDialog],
         [authModal, closeAuthModal], [emailDialog, closeEmailDialog],
@@ -753,211 +774,158 @@ function setupEventListeners() {
             if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
         });
     }
-    // Navigation Links
-    const navLinks = document.querySelectorAll('.nav-link[data-nav]');
-    navLinks.forEach(link => {
-        link.addEventListener('click', (e) => {
-            e.preventDefault();
-            const viewName = link.dataset.nav;
-            showView(viewName);
-        });
-    });
 
     document.addEventListener('click', event => {
-        const button = event.target.closest('[data-return-item]');
-        if (button) confirmReturn(button);
+        const nav = event.target.closest('a[data-nav]');
+        if (nav && isPlainLinkClick(event)) {
+            event.preventDefault();
+            navigateTo(nav.dataset.nav);
+            return;
+        }
+        const listing = event.target.closest('a[data-listing-id]');
+        if (listing && isPlainLinkClick(event)) {
+            event.preventDefault();
+            openListing(listing.dataset.listingId);
+            return;
+        }
+        const returnButton = event.target.closest('[data-return-item]');
+        if (returnButton) confirmReturn(returnButton);
+        const reportButton = event.target.closest('[data-report-action]');
+        if (reportButton) manageReport(reportButton);
+        if (event.target.closest('[data-open-report]')) openPanel();
+        if (event.target.closest('[data-retry-claims]')) loadClaimActivity(true);
     });
 
-    const navReportBtn = document.getElementById('navReportBtn');
-    if (navReportBtn) {
-        navReportBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            openPanel();
-        });
-    }
-
-    // Tabs
-    tabBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-            selectButton(tabBtns, btn);
-            activeTab = btn.dataset.tab;
-
-            // The sliding indicator only exists in older layouts — guard it.
-            if (tabIndicator) {
-                if (activeTab === 'found') {
-                    tabIndicator.style.transform = 'translateX(100%)';
-                } else {
-                    tabIndicator.style.transform = 'translateX(0)';
-                }
-            }
-
-            fetchItems(); // Re-fetch from API with new filter
-        });
+    tabBtns.forEach(button => button.addEventListener('click', () => {
+        selectButton(tabBtns, button);
+        updateBoardFilters({ type: button.dataset.tab });
+    }));
+    categoryFilter.addEventListener('change', () => updateBoardFilters({ category: categoryFilter.value }));
+    statusFilter.addEventListener('change', () => updateBoardFilters({ status: statusFilter.value }));
+    searchInput.addEventListener('input', () => updateBoardFilters({ q: searchInput.value }, true));
+    locationFilter.addEventListener('input', () => updateBoardFilters({ location: locationFilter.value }, true));
+    advancedFiltersBtn.addEventListener('click', () => setAdvancedFilters(advancedFilters.hidden));
+    document.getElementById('clearFiltersBtn').addEventListener('click', () => {
+        filters = { ...defaultFilters };
+        setAdvancedFilters(false);
+        syncBoardControls();
+        updateBoardFilters({});
+        searchInput.focus();
+    });
+    document.getElementById('loadMoreBtn').addEventListener('click', () => {
+        if (hasMore && !listRequest) fetchItems(true);
+    });
+    document.getElementById('retryItemsBtn').addEventListener('click', () => fetchItems(retryAppend, retryBoardLimit));
+    document.getElementById('moreMyReports').addEventListener('click', () => loadOwnedReports(true));
+    document.getElementById('retryMyReports').addEventListener('click', event => loadOwnedReports(event.currentTarget.dataset.append === 'true'));
+    document.getElementById('darkModeBtn').addEventListener('click', () => {
+        const dark = document.documentElement.dataset.theme !== 'dark';
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        localStorage.setItem('cc_pref_darkmode', String(dark));
+        renderProfile();
     });
 
-    // Preferences Toggles
-    document.querySelectorAll('.toggle[data-pref]').forEach(toggle => {
-        toggle.addEventListener('click', () => {
-            const prefName = toggle.dataset.pref;
-            const isNowActive = !toggle.classList.contains('active');
-            
-            if (isNowActive) {
-                toggle.classList.add('active');
-            } else {
-                toggle.classList.remove('active');
-            }
-            
-            localStorage.setItem(`cc_pref_${prefName}`, isNowActive);
-            toggle.setAttribute('aria-checked', String(isNowActive));
-            
-            if (prefName === 'darkmode') {
-                if (isNowActive) {
-                    document.documentElement.setAttribute('data-theme', 'dark');
-                } else {
-                    document.documentElement.setAttribute('data-theme', 'light');
-                }
-            }
-        });
-    });
-
-    // Categories
-    catBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            selectButton(catBtns, btn);
-            activeCategory = btn.dataset.cat;
-            fetchItems(); // Re-fetch from API with new filter
-        });
-    });
-
-    // Search with debounce (300ms)
-    searchInput.addEventListener('input', (e) => {
-        searchQuery = e.target.value;
-        scheduleReportSearch();
-    });
-
-    // Location Filter with debounce (300ms)
-    const locationFilter = document.getElementById('locationFilter');
-    if (locationFilter) {
-        locationFilter.addEventListener('input', (e) => {
-            activeLocation = e.target.value;
-            scheduleReportSearch();
-        });
-    }
-
-    // Status Filter
-    const statusBtns = document.querySelectorAll('#statusFilter .cat-btn');
-    if (statusBtns.length > 0) {
-        statusBtns.forEach(btn => {
-            btn.addEventListener('click', () => {
-                selectButton(statusBtns, btn);
-                activeStatus = btn.dataset.status;
-                fetchItems();
-            });
-        });
-    }
-
-    // Load More Button
-    const loadMoreBtn = document.getElementById('loadMoreBtn');
-    if (loadMoreBtn) {
-        loadMoreBtn.addEventListener('click', () => {
-            if (hasMore && !isLoadingMore) {
-                fetchItems(true);
-            }
-        });
-    }
-    document.getElementById('retryItemsBtn').addEventListener('click', () => fetchItems(retryAppend));
-
-
-    // Form Panel — require auth
-    fabBtn.addEventListener('click', openPanel);
+    reportItemBtn.addEventListener('click', openPanel);
     closePanelBtn.addEventListener('click', closePanel);
     itemImageInput.addEventListener('change', handleImageSelection);
     removeImageBtn.addEventListener('click', clearSelectedImage);
+    reportForm.querySelectorAll('input[name="reportType"]').forEach(radio => {
+        radio.addEventListener('change', updateReportLabels);
+    });
 
-    // Detail Dialog
     closeDialogBtn.addEventListener('click', closeItemDialog);
-    dialogContent.addEventListener('click', (event) => {
-        const actionButton = event.target.closest('[data-dialog-action]');
-        if (!actionButton) return;
-        initiateVerification(dialogItem);
+    dialogContent.addEventListener('click', event => {
+        if (event.target.closest('[data-dialog-action]')) initiateVerification(dialogItem);
+        if (event.target.closest('[data-copy-listing]')) copyListingLink();
+        if (event.target.closest('[data-retry-listing]')) loadListing(activeDialogItemId);
     });
 
     // Verification View
-    verifyBackBtn.addEventListener('click', () => showView('main'));
+    verifyBackBtn.addEventListener('click', () => renderLocation());
     submitVerifyBtn.addEventListener('click', submitVerification);
-    if (cancelVerifyBtn) cancelVerifyBtn.addEventListener('click', () => showView('main'));
+    if (cancelVerifyBtn) cancelVerifyBtn.addEventListener('click', () => renderLocation());
     verifyAnswerInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') submitVerification();
     });
 
     // Success View
     successDoneBtn.addEventListener('click', () => {
-        showView('activity');
+        navigateTo('activity');
         activeVerifyItem = null;
     });
 
-    // Report Form Submit — POST to API
-    reportForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-
-        const resume = () => reportForm.requestSubmit();
-        if (!requireAuthAction('submit a report', resume)) return;
+    reportForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const edit = editingReport;
+        const originalUser = currentUser?.id;
+        const resume = () => {
+            if (edit && currentUser?.id !== originalUser) {
+                closePanel();
+                configureReportForm();
+                navigateTo('activity');
+                return;
+            }
+            reportForm.requestSubmit();
+        };
+        if (!requireAuthAction(edit ? 'save this report' : 'submit a report', resume)) return;
 
         const submitBtn = reportForm.querySelector('.submit-btn');
         if (submitBtn.disabled) return;
+        const label = submitBtn.textContent;
         reportError.hidden = true;
         reportForm.querySelectorAll('[aria-describedby="reportError"]').forEach(field => {
             field.removeAttribute('aria-describedby');
             field.removeAttribute('aria-invalid');
         });
+        if (edit) document.getElementById('verificationAnswer').setAttribute('aria-describedby', 'editAnswerHint');
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Submitting...';
+        submitBtn.textContent = edit ? 'Saving…' : 'Submitting…';
         const token = getToken();
 
         try {
             const formData = new FormData();
-            formData.append('type', document.querySelector('input[name="reportType"]:checked').value);
-            formData.append('title', document.getElementById('itemName').value);
-            formData.append('category', document.getElementById('itemCategory').value);
-            formData.append('date_reported', document.getElementById('itemDate').value);
-            formData.append('location', document.getElementById('itemLocation').value);
-            formData.append('description', document.getElementById('itemDesc').value);
-            formData.append('contact_info', document.getElementById('contactInfo').value);
-            formData.append('verification_question', document.getElementById('verificationQuestion').value);
-            formData.append('secret_answer', document.getElementById('verificationAnswer').value);
-
-            const category = document.getElementById('itemCategory').value;
-            formData.append('emoji', categoryIcons[category] || '📦');
-
-            // Attach image file if selected
-            if (selectedImageFile) {
-                formData.append('image', selectedImageFile);
+            if (!edit) formData.append('type', reportForm.querySelector('input[name="reportType"]:checked').value);
+            for (const [key, id] of Object.entries({
+                title: 'itemName', category: 'itemCategory', date_reported: 'itemDate', location: 'itemLocation',
+                description: 'itemDesc', contact_info: 'contactInfo', verification_question: 'verificationQuestion',
+                secret_answer: 'verificationAnswer',
+            })) {
+                formData.append(key, document.getElementById(id).value);
             }
+            if (removeExistingPhoto) formData.append('remove_image', 'true');
+            if (selectedImageFile) formData.append('image', selectedImageFile);
 
-            const newApiItem = await createItem(formData);
-            if (token !== getToken()) return;
-            const newItem = mapItem(newApiItem);
-
-            // Switch to the tab of the submitted item
-            const targetTabBtn = document.querySelector(`.tab-btn[data-tab="${newItem.type}"]`);
-            if (targetTabBtn) {
-                targetTabBtn.click(); // This triggers fetchItems()
-            } else {
-                fetchItems();
-            }
+            const saved = await saveItem(formData, edit?.id);
+            if (token !== getToken() || edit !== editingReport) return;
 
             closePanel();
-            reportForm.reset();
-            clearSelectedImage();
-            showToast('Item reported successfully!');
+            configureReportForm();
+            if (edit) {
+                const focusAfterEdit = document.querySelector(`[data-report-action="edit"][data-report-id="${CSS.escape(saved.id)}"]`);
+                refreshOwnedReport(saved);
+                if (focusAfterEdit && currentView === 'activity') {
+                    document.querySelector(`[data-report-action="edit"][data-report-id="${CSS.escape(saved.id)}"]`)?.focus({ preventScroll: true });
+                }
+                showToast('Report updated.');
+                fetchItems(false, Math.max(items.length, PAGE_SIZE));
+            } else {
+                showToast('Report posted.');
+                if (currentView === 'activity') loadOwnedReports();
+                else {
+                    filters = { ...defaultFilters };
+                    if (readRoute(location.pathname).view === 'main') history.replaceState({}, '', boardPath(filters));
+                    syncBoardControls();
+                    fetchItems();
+                }
+                openListing(saved.id);
+            }
             updateStats();
-            if (newItem.type === 'lost') openItemDialog(newItem);
         } catch (err) {
-            if (token !== getToken()) return;
+            if (token !== getToken() || edit !== editingReport) return;
             if (recoverSignIn(err, resume)) return;
             reportError.textContent = err instanceof TypeError
                 ? 'Could not reach FoundIt. Your report is still here. Try again.'
-                : err.message || 'Could not submit the report. Try again.';
+                : err.message || 'Could not save the report. Try again.';
             reportError.hidden = false;
             const field = document.getElementById(err.field === 'reportType' ? 'typeLost' : err.field);
             if (field && reportForm.contains(field)) {
@@ -967,7 +935,7 @@ function setupEventListeners() {
             }
         } finally {
             submitBtn.disabled = false;
-            submitBtn.textContent = 'Submit Report';
+            submitBtn.textContent = edit !== editingReport ? 'Submit report' : label;
         }
     });
 
@@ -1085,35 +1053,23 @@ function setupEventListeners() {
     // Sign in button (initial)
     signInBtn.addEventListener('click', openAuthModal);
 
-    // Notification Bell Click Handler
-    const notificationBellBtn = document.getElementById('notificationBellBtn');
-    if (notificationBellBtn) {
-        notificationBellBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            showView('activity');
-        });
-    }
 }
 
 // ── Image Handling ───────────────────────────────────────────
 function handleImageSelection(event) {
     const file = event.target.files[0];
-    if (!file) {
-        clearSelectedImage();
-        return;
-    }
-
+    if (!file) return;
     if ((file.type && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
         || file.size > 5 * 1024 * 1024) {
-        clearSelectedImage();
+        itemImageInput.value = '';
         reportError.textContent = 'Choose a JPEG, PNG, or WebP photo no larger than 5 MB.';
         reportError.hidden = false;
         return;
     }
 
     reportError.hidden = true;
+    removeExistingPhoto = false;
     selectedImageFile = file;
-
     const reader = new FileReader();
     reader.addEventListener('load', () => {
         if (selectedImageFile !== file) return;
@@ -1123,19 +1079,27 @@ function handleImageSelection(event) {
     reader.readAsDataURL(file);
 }
 
-function clearSelectedImage() {
+function resetSelectedImage() {
     selectedImageFile = null;
     itemImageInput.value = '';
-    imagePreviewImg.removeAttribute('src');
-    imagePreview.hidden = true;
+    const original = !removeExistingPhoto && editingReport?.image_url;
+    if (original) imagePreviewImg.src = original;
+    else imagePreviewImg.removeAttribute('src');
+    imagePreview.hidden = !original;
+}
+
+function clearSelectedImage() {
+    removeExistingPhoto = Boolean(editingReport?.image_url);
+    resetSelectedImage();
+    if (formPanel.open) itemImageInput.focus({ preventScroll: true });
 }
 
 // ── Item Dialog ──────────────────────────────────────────────
-function openItemDialog(item) {
-    activeDialogItemId = item.id;
+function renderListing(item) {
     dialogItem = item;
+    document.title = `${item.name} · FoundIt`;
     const ownReport = currentUser && currentUser.id === item.reportedBy;
-    const available = item.status === 'active' && new Date(item.expiresAt) > new Date();
+    const available = item.status === 'active';
     const showSuggestions = ownReport && item.type === 'lost' && available;
     const action = getDialogAction(item);
     const dateStr = formatItemDate(item.date, {
@@ -1160,7 +1124,7 @@ function openItemDialog(item) {
         <div class="dialog-details">
             <div>
                 <span>Category</span>
-                <strong>${escapeHtml(item.category)}</strong>
+                <strong>${escapeHtml(categoryLabels[item.category] || item.category)}</strong>
             </div>
             <div>
                 <span>Date</span>
@@ -1172,8 +1136,13 @@ function openItemDialog(item) {
             </div>
             <div>
                 <span>Status</span>
-                <strong>${escapeHtml(item.status)}</strong>
+                <strong class="status-label">${escapeHtml(item.status)}</strong>
             </div>
+        </div>
+        <div class="listing-share">
+            <button class="board-secondary" type="button" data-copy-listing>Copy listing link</button>
+            <span id="listingShareStatus" role="status"></span>
+            <input id="listingShareUrl" type="url" aria-label="Listing link" readonly hidden>
         </div>
         ${available && !ownReport ? `<div class="dialog-action-box">
             <p>${action.note}</p>
@@ -1192,7 +1161,6 @@ function openItemDialog(item) {
         </section>` : ''}
     `;
 
-    openDialog(itemDialog, closeDialogBtn);
     if (showSuggestions) loadSuggestions(item.id, dialogContent.querySelector('#suggestedMatches'));
 }
 
@@ -1205,93 +1173,194 @@ async function loadSuggestions(itemId, list) {
             return;
         }
         list.replaceChildren(...suggestions.map(suggestion => {
-            const item = mapItem(suggestion);
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'cat-btn';
-            button.textContent = `${item.name} · ${item.location}`;
-            button.addEventListener('click', () => openItemDialog(item));
-            return button;
+            const link = document.createElement('a');
+            link.className = 'board-secondary';
+            link.href = listingPath(suggestion.id);
+            link.dataset.listingId = suggestion.id;
+            link.textContent = `${suggestion.title} · ${suggestion.location}`;
+            return link;
         }));
     } catch (_) {
         if (list.isConnected) list.textContent = 'Could not load suggested matches.';
     }
 }
 
-function closeItemDialog() {
+async function loadListing(id) {
+    if (!id) return;
+    listingRequest?.abort();
+    const request = new AbortController();
+    listingRequest = request;
+    activeDialogItemId = id;
+    dialogItem = null;
+    dialogContent.innerHTML = '<div class="listing-message"><h2 id="dialogTitle">Item report</h2><p role="status">Loading the report…</p></div>';
+    openDialog(itemDialog, closeDialogBtn);
+    try {
+        const response = await fetch(`${API_BASE}/api/items/${encodeURIComponent(id)}`, { signal: request.signal });
+        const item = await readResponse(response, 'Could not load the report.');
+        if (listingRequest !== request || request.signal.aborted) return;
+        renderListing(mapItem(item));
+    } catch (err) {
+        if (listingRequest !== request || request.signal.aborted) return;
+        dialogContent.innerHTML = err.status === 404
+            ? '<div class="listing-message"><h2 id="dialogTitle">Report not found</h2><p>This link may be out of date.</p></div>'
+            : '<div class="listing-message"><h2 id="dialogTitle">Could not load the report</h2><button class="board-secondary" type="button" data-retry-listing>Try again</button></div>';
+    } finally {
+        if (listingRequest === request) listingRequest = null;
+    }
+}
+
+async function copyListingLink() {
+    const item = dialogItem;
+    if (!item) return;
+    const url = new URL(listingPath(item.id), location.origin).href;
+    const status = document.getElementById('listingShareStatus');
+    try {
+        await navigator.clipboard.writeText(url);
+        if (dialogItem === item) status.textContent = 'Link copied.';
+    } catch {
+        if (dialogItem !== item) return;
+        const input = document.getElementById('listingShareUrl');
+        input.value = url;
+        input.hidden = false;
+        input.focus();
+        input.select();
+        status.textContent = 'Copy the selected link.';
+    }
+}
+
+function hideItemDialog() {
+    listingRequest?.abort();
+    listingRequest = null;
     activeDialogItemId = null;
     dialogItem = null;
     closeDialog(itemDialog);
+    dialogContent.replaceChildren();
 }
 
-// ── Views ────────────────────────────────────────────────────
+function closeItemDialog() {
+    hideItemDialog();
+    if (readRoute(location.pathname).view !== 'listing') return;
+    if (history.state?.listingOpenedHere) {
+        history.back();
+    } else {
+        history.replaceState({}, '', boardPath(filters));
+        renderLocation(true);
+    }
+}
+
+function rememberLocation() {
+    if (!['main', 'activity', 'profile'].includes(readRoute(location.pathname).view)) return;
+    const focusedListing = document.activeElement?.closest('[data-listing-id]');
+    history.replaceState({
+        ...history.state,
+        scroll: window.scrollY,
+        boardCount: items.length,
+        focusItem: focusedListing?.dataset.listingId,
+    }, '', location.href);
+}
+
+function navigateTo(view) {
+    if (view !== 'main' && !requireAuthAction(view === 'activity' ? 'view your activity' : 'view your profile', () => navigateTo(view))) {
+        return;
+    }
+    const path = view === 'main' ? boardPath(filters) : `/${view}`;
+    if (location.pathname + location.search !== path) {
+        rememberLocation();
+        history.pushState({}, '', path);
+    }
+    renderLocation(true);
+}
+
+function openListing(id) {
+    const path = listingPath(id);
+    if (location.pathname !== path) {
+        rememberLocation();
+        history.pushState({ listingOpenedHere: true, backdrop: currentView === 'activity' ? 'activity' : 'main' }, '', path);
+    }
+    renderLocation();
+}
+
+async function renderLocation(focusHeading = false) {
+    const request = ++currentRoute;
+    const { view, itemId } = readRoute(location.pathname);
+    const state = history.state || {};
+    if (view === 'listing') {
+        const backdrop = state.backdrop === 'activity' && currentUser ? 'activity' : 'main';
+        if (currentView !== backdrop) {
+            showView(backdrop);
+            if (backdrop === 'activity') enterActivity();
+        }
+        if (backdrop === 'main' && loadedBoardPath === null && !listRequest) fetchItems();
+        loadListing(itemId);
+        return;
+    }
+
+    hideItemDialog();
+    if (view !== 'main' && !currentUser) {
+        showView('main');
+        if (!listRequest && loadedBoardPath === null) fetchItems();
+        requireAuthAction(view === 'activity' ? 'view your activity' : 'view your profile', () => renderLocation(true));
+        return;
+    }
+
+    const returningToSameView = currentView === view;
+    showView(view);
+    if (view === 'main') {
+        filters = readBoardFilters(location.search);
+        syncBoardControls();
+        const path = boardPath(filters);
+        if (loadedBoardPath !== path) {
+            const desiredCount = Math.max(state.boardCount || 0, PAGE_SIZE);
+            let loaded = await fetchItems(false, desiredCount);
+            while (loaded && request === currentRoute && hasMore && nextBoardOffset < desiredCount) {
+                loaded = await fetchItems(true, desiredCount - nextBoardOffset);
+            }
+        }
+    } else if (view === 'activity' && (!returningToSameView || !ownedReports.length)) {
+        enterActivity();
+    }
+
+    if (request !== currentRoute) return;
+    window.scrollTo({ top: state.scroll || 0, behavior: 'instant' });
+    const previouslyFocused = state.focusItem && document.querySelector(
+        '.active-view [data-listing-id="' + CSS.escape(state.focusItem) + '"]',
+    );
+    if (previouslyFocused) previouslyFocused.focus({ preventScroll: true });
+    else if (focusHeading) document.querySelector('.active-view h1')?.focus({ preventScroll: true });
+}
+
 function showView(viewName) {
-    const aliases = {
-        inbox: 'activity',
-        claims: 'review-claims',
+    const views = {
+        main: mainView,
+        profile: profileView,
+        activity: activityView,
+        verification: verificationView,
+        success: successView,
     };
-    viewName = aliases[viewName] || viewName;
-
-    if (['profile', 'activity', 'review-claims'].includes(viewName)) {
-        const actionName = viewName === 'profile'
-            ? 'view your profile'
-            : viewName === 'activity'
-                ? 'view activity'
-                : 'review claims';
-        if (!requireAuthAction(actionName, () => showView(viewName))) return;
+    document.title = viewName === 'activity' ? 'My Activity · FoundIt'
+        : viewName === 'profile' ? 'Profile · FoundIt' : 'FoundIt - Campus lost & found';
+    currentView = viewName;
+    for (const [name, element] of Object.entries(views)) {
+        element.classList.toggle('active-view', name === viewName);
     }
-
-    if (viewName === 'verification' && !activeVerifyItem) return;
-
-    // Hide all views
-    [mainView, verificationView, successView, profileView, activityView, reviewClaimsView, impactView].forEach(view => {
-        if (view) view.classList.remove('active-view');
-    });
-    
-    // Dynamically show/hide Review Claims in top nav
-    const reviewClaimsLink = document.getElementById('navReviewClaimsBtn');
-    if (reviewClaimsLink) {
-        if (viewName === 'activity' || viewName === 'review-claims') {
-            reviewClaimsLink.style.display = 'block';
-        } else {
-            reviewClaimsLink.style.display = 'none';
-        }
+    for (const link of document.querySelectorAll('.nav-link[data-nav]')) {
+        const selected = link.dataset.nav === viewName;
+        link.classList.toggle('active', selected);
+        if (selected) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
     }
-    
-    // Update active state in nav
-    document.querySelectorAll('.nav-link[data-nav]').forEach(link => {
-        if (link.dataset.nav === viewName) {
-            link.classList.add('active');
-        } else {
-            link.classList.remove('active');
-        }
-    });
-
-    if (viewName === 'main') {
-        mainView.classList.add('active-view');
-    } else if (viewName === 'profile') {
-        renderProfile();
-        profileView.classList.add('active-view');
-    } else if (viewName === 'activity') {
-        activityView.classList.add('active-view');
-        loadClaimActivity(true);
-    } else if (viewName === 'review-claims') {
-        reviewClaimsView.classList.add('active-view');
-        loadClaimActivity(true);
-    } else if (viewName === 'verification') {
-        if (verifyAnswerInput) {
-            verifyAnswerInput.value = '';
-            verifyAnswerInput.classList.remove('input-error', 'input-success');
-        }
+    if (viewName === 'profile') renderProfile();
+    if (viewName === 'verification') {
+        verifyAnswerInput.value = '';
+        verifyAnswerInput.classList.remove('input-error', 'input-success');
         verifyErrorMsg.hidden = true;
-        verificationView.classList.add('active-view');
-        if (verifyAnswerInput) verifyAnswerInput.focus();
-    } else if (viewName === 'success') {
-        successView.classList.add('active-view');
-    } else if (viewName === 'impact') {
-        impactView.classList.add('active-view');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        verifyAnswerInput.focus();
     }
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (viewName === 'success') {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        successDoneBtn.focus({ preventScroll: true });
+    }
 }
 
 // ── Verification Flow ────────────────────────────────────────
@@ -1336,7 +1405,7 @@ function initiateVerification(item) {
     activeVerifyItem = item;
     populateVerification(item);
 
-    closeItemDialog();
+    hideItemDialog();
     showView('verification');
 }
 
@@ -1397,113 +1466,67 @@ async function submitVerification() {
 
 
 // ── Panel ────────────────────────────────────────────────────
+function updateReportLabels() {
+    const isLost = !document.getElementById('typeFound').checked;
+    document.getElementById('itemLocationLabel').textContent = isLost ? 'Where did you lose it?' : 'Where did you find it?';
+    document.getElementById('itemDateLabel').textContent = isLost ? 'Date lost' : 'Date found';
+}
+
+function configureReportForm(item = null) {
+    reportForm.reset();
+    editingReport = item;
+    removeExistingPhoto = false;
+    resetSelectedImage();
+    reportError.hidden = true;
+    reportForm.querySelectorAll('[aria-describedby="reportError"]').forEach(field => {
+        field.removeAttribute('aria-describedby');
+        field.removeAttribute('aria-invalid');
+    });
+
+    document.getElementById('reportTitle').textContent = item ? 'Edit report' : 'Report an item';
+    reportForm.querySelector('.submit-btn').textContent = item ? 'Save changes' : 'Submit report';
+    document.getElementById('editAnswerHint').hidden = !item;
+    const answer = document.getElementById('verificationAnswer');
+    answer.required = !item;
+    if (item) answer.setAttribute('aria-describedby', 'editAnswerHint');
+    else answer.removeAttribute('aria-describedby');
+
+    for (const radio of reportForm.querySelectorAll('input[name="reportType"]')) {
+        radio.disabled = Boolean(item);
+        radio.checked = radio.value === (item?.type || 'lost');
+    }
+
+    if (item) {
+        const fields = {
+            itemName: item.title,
+            itemCategory: item.category,
+            itemDate: item.date_reported?.slice(0, 10),
+            itemDesc: item.description,
+            itemLocation: item.location,
+            contactInfo: item.contact_info,
+            verificationQuestion: item.verification_question,
+        };
+        for (const [id, value] of Object.entries(fields)) document.getElementById(id).value = value || '';
+    }
+    updateReportLabels();
+}
+
+function openEditPanel(item) {
+    const submit = reportForm.querySelector('.submit-btn');
+    if (submit.disabled) return;
+    configureReportForm(item);
+    openDialog(formPanel, document.getElementById('itemName'));
+}
+
 function openPanel() {
     if (!requireAuthAction('report an item', openPanel)) return;
+    if (reportForm.querySelector('.submit-btn').disabled) return;
+    if (editingReport) configureReportForm();
     openDialog(formPanel, document.getElementById('itemName'));
-    document.body.classList.add('panel-open');
 }
 
 function closePanel() {
     closeDialog(formPanel);
-    document.body.classList.remove('panel-open');
 }
 
-// ── Run ──────────────────────────────────────────────────────
-function initFrontendFeatures() {
-    document.querySelectorAll('.add-watchlist-btn').forEach(button => { button.style.display = 'none'; });
-
-    // 1. Main "Filters" button toggles the advanced (location/status) filter row.
-    const mainFilterBtn = document.querySelector('#main-view .filter-controls > .filter-btn');
-    if (mainFilterBtn) {
-        const advancedFilters = document.querySelector('#main-view .advanced-filters');
-        mainFilterBtn.setAttribute('aria-expanded', String(!advancedFilters.hidden));
-        mainFilterBtn.setAttribute('aria-controls', advancedFilters.id);
-        mainFilterBtn.addEventListener('click', () => {
-            advancedFilters.hidden = !advancedFilters.hidden;
-            mainFilterBtn.setAttribute('aria-expanded', String(!advancedFilters.hidden));
-        });
-    }
-
-
-
-    // 5. Watchlist Remove Button
-    document.addEventListener('click', (e) => {
-        if (e.target.classList.contains('remove-watch-btn')) {
-            const id = e.target.dataset.id;
-            let watchlist = [];
-            try { watchlist = JSON.parse(localStorage.getItem('cc_watchlist')) || []; } catch(e){}
-            watchlist = watchlist.filter(wId => wId !== id);
-            localStorage.setItem('cc_watchlist', JSON.stringify(watchlist));
-            renderProfile();
-        } else if (e.target.closest('.bookmark-btn')) {
-            // "Watch" button on item cards
-            const card = e.target.closest('.item-card') || e.target.closest('.dialog-content');
-            if (card) {
-                // Determine ID somehow. Dialog has id. Let's assume dialog for now.
-                const titleEl = card.querySelector('h2') || card.querySelector('h3');
-                if (titleEl) {
-                    const item = items.find(i => i.name === titleEl.textContent);
-                    if (item) {
-                        let watchlist = [];
-                        try { watchlist = JSON.parse(localStorage.getItem('cc_watchlist')) || []; } catch(e){}
-                        if (!watchlist.includes(item.id)) {
-                            watchlist.push(item.id);
-                            localStorage.setItem('cc_watchlist', JSON.stringify(watchlist));
-                            showToast('Added to watchlist');
-                            renderProfile();
-                        } else {
-                            showToast('Already in your watchlist');
-                        }
-                    } else {
-                        showToast('That item is not in the current listings');
-                    }
-                }
-            }
-        }
-    });
-
-    // 6. Edit Profile Form
-    const editProfileBtn = document.getElementById('editProfileBtn');
-    const editProfileForm = document.getElementById('editProfileForm');
-    if (editProfileBtn && editProfileForm) {
-        editProfileBtn.addEventListener('click', () => {
-            editProfileForm.style.display = 'block';
-            document.getElementById('editProfileNameInput').value = currentUser?.name || '';
-        });
-        document.getElementById('cancelProfileBtn').addEventListener('click', () => {
-            editProfileForm.style.display = 'none';
-        });
-        document.getElementById('saveProfileBtn').addEventListener('click', () => {
-            if (currentUser) {
-                currentUser.name = document.getElementById('editProfileNameInput').value;
-                renderProfile();
-            }
-            editProfileForm.style.display = 'none';
-            showToast('Profile updated');
-        });
-    }
-
-
-    // Keep the report labels specific to the selected type.
-    const reportTypeRadios = document.querySelectorAll('input[name="reportType"]');
-    reportTypeRadios.forEach(radio => {
-        radio.addEventListener('change', () => {
-            const isLost = document.querySelector('input[name="reportType"]:checked').value === 'lost';
-            const dateLabel = document.getElementById('itemDateLabel');
-            const locLabel = document.getElementById('itemLocationLabel');
-            const vQ = document.getElementById('verificationQuestion');
-            if (isLost) {
-                locLabel.textContent = 'Where did you lose it?';
-                dateLabel.textContent = 'When?';
-                vQ.placeholder = 'e.g. What color is the case? What stickers are on it?';
-            } else {
-                locLabel.textContent = 'Where did you find it?';
-                dateLabel.textContent = 'When did you find it?';
-                vQ.placeholder = 'e.g., What small mark is on the case?';
-            }
-        });
-    });
-}
-
-initFrontendFeatures();
 init();
