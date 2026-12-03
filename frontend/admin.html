@@ -4,49 +4,66 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FoundIt Admin</title>
+    <link rel="icon" type="image/png" sizes="48x48" href="/assets/foundit-tab.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
     <style>
-        body { padding-top: 80px; }
-        .admin-container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        .admin-container { max-width: 1184px; margin: 0 auto; padding: clamp(1rem, 3vw, 2rem); }
         .admin-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
-        .admin-table-container { background: var(--surface-solid); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+        .admin-table-container { background: var(--surface-solid); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
         table { width: 100%; border-collapse: collapse; text-align: left; }
         th, td { padding: 12px 16px; border-bottom: 1px solid var(--border); }
         th { background: var(--bg-color); color: var(--text-main); font-weight: 500; font-size: 0.9rem; }
         tr:last-child td { border-bottom: none; }
-        .action-btn { background: var(--bg-color); border: 1px solid var(--border); color: var(--text-main); padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
-        .action-btn:hover { background: var(--surface-hover); }
+        .action-btn { background: var(--bg-color); border: 1px solid var(--border); color: var(--text-main); padding: 8px 12px; border-radius: 9px; cursor: pointer; font-size: 0.85rem; }
+        .action-btn:not(:disabled):hover { background: var(--selected-surface); }
         .action-btn.delete { color: #b91c1c; background: #fff1f2; }
         .action-btn.delete:hover { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.3); }
         #loginOverlay { position: fixed; inset: 0; background: var(--bg-color); display: flex; align-items: safe center; justify-content: center; padding: 16px; overflow: auto; z-index: 9999; }
         .login-card { background: var(--surface-solid); padding: 24px; border-radius: 16px; border: 1px solid var(--border); width: 100%; max-width: 400px; text-align: center; }
         .login-card input { width: 100%; margin-bottom: 16px; }
-        .search-input { width: min(100%, 300px); }
-        #adminSearch { width: 100%; }
+        .admin-search {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
+            gap: .5rem;
+            width: min(100%, 300px);
+            padding-inline: .75rem;
+            border: 1px solid var(--search-outline);
+            border-radius: 12px;
+            color: var(--text-muted);
+            background: var(--surface-solid);
+        }
+        .admin-search:focus-within { outline: 3px solid var(--focus-color); outline-offset: 2px; }
+        #adminSearch { min-width: 0; min-height: 44px; border: 0; font: inherit; color: var(--text-main); background: transparent; }
+        #adminSearch:focus { outline: none; box-shadow: none; }
+        #adminSearch::placeholder { color: var(--text-muted); opacity: 1; }
         .admin-handoff-panel { margin-bottom: 1.5rem; }
         .admin-handoff-panel > .activity-row-actions { align-items: baseline; justify-content: space-between; }
         @media (max-width: 760px) {
             .admin-header { align-items: stretch; flex-direction: column; gap: 12px; }
+            .admin-search { width: 100%; }
             .admin-table-container thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
             .admin-table-container :is(table, tbody, tr) { display: block; width: 100%; }
             .admin-table-container tr + tr { border-top: 2px solid var(--border); }
             .admin-table-container td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 8px; align-items: center; overflow-wrap: anywhere; }
             .admin-table-container td[data-label]::before { content: attr(data-label); font-size: 0.85rem; font-weight: 600; }
             .admin-table-container td[colspan] { display: block; }
+            .admin-table-container .item-status { justify-self: start; }
         }
     </style>
 </head>
-<body>
-    <header class="global-header" inert>
+<body class="foundit-shell">
+    <header class="global-header global-header--floating global-header--admin" inert>
         <div class="header-container">
             <div class="logo">
+                <img class="brand-mark" src="/assets/foundit-logo.png" width="44" height="44" alt="">
                 <span class="logo-text">FoundIt Admin</span>
             </div>
             <div class="header-right">
-                <button class="auth-btn" id="logoutBtn">Logout</button>
+                <button class="auth-btn" id="logoutBtn" type="button">Sign out</button>
             </div>
         </div>
     </header>
@@ -75,9 +92,9 @@
         </section>
         <div class="admin-header">
             <h2>Items Dashboard</h2>
-            <div class="search-bar search-input">
-                <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                <input type="text" id="adminSearch" aria-label="Search reports by title or location" placeholder="Search title or location...">
+            <div class="admin-search">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <input type="search" id="adminSearch" aria-label="Search reports by title or location" placeholder="Search title or location">
             </div>
         </div>
 

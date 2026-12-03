@@ -6,16 +6,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FoundIt - College Lost & Found</title>
     <meta name="description" content="FoundIt — the campus lost & found board. Report lost items, find what you're looking for, and reunite belongings with their owners.">
+    <link rel="icon" type="image/png" sizes="48x48" href="/assets/foundit-tab.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/style.css">
 </head>
 
-<body>
-    <header class="global-header">
+<body class="foundit-shell">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="global-header global-header--floating">
         <div class="header-container">
             <a href="/" class="logo" data-nav="main" aria-label="FoundIt home">
+                <img class="brand-mark" src="/assets/foundit-logo.png" width="44" height="44" alt="">
                 <span class="logo-text">FoundIt</span>
             </a>
             <nav class="main-nav" aria-label="Main navigation">
@@ -28,26 +31,30 @@
                 <div id="authArea">
                     <button class="auth-btn" id="signInBtn" type="button">Sign in</button>
                 </div>
+                <button class="board-primary" id="reportItemBtn" type="button" aria-label="Report an item">
+                    <span class="button-plus" aria-hidden="true">+</span>
+                    <span>Report<span class="report-button-detail"> an item</span></span>
+                </button>
             </div>
         </div>
     </header>
 
-    <main class="app-container">
+    <main class="app-container" id="content" tabindex="-1">
         <section id="main-view" class="view-container active-view board-view" aria-labelledby="boardTitle">
-            <div class="board-intro">
-                <div>
+            <div class="board-search-backdrop">
+                <img class="campus-art" src="/assets/campus-friends.webp" width="1500" height="500" alt="" fetchpriority="high">
+                <div class="board-search-content">
                     <h1 id="boardTitle" tabindex="-1">Campus lost &amp; found</h1>
+                    <form class="board-search" id="boardSearchForm" role="search" aria-label="Search the board">
+                        <label class="sr-only" for="searchInput">Search item reports</label>
+                        <input type="search" id="searchInput" maxlength="200" placeholder="Search by item or location">
+                        <button class="board-search-submit" type="submit" aria-label="Search reports">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg>
+                        </button>
+                    </form>
                 </div>
-                <button class="board-primary" id="reportItemBtn" type="button">
-                    <span aria-hidden="true">+</span> Report an item
-                </button>
             </div>
             <div class="board-controls">
-                <div class="board-search">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg>
-                    <label class="sr-only" for="searchInput">Search item reports</label>
-                    <input type="search" id="searchInput" maxlength="200" placeholder="Search by item or location">
-                </div>
                 <div class="board-filters">
                     <div id="typeTabs" class="board-type-tabs" role="group" aria-label="Report type">
                         <button class="tab-btn active" type="button" data-tab="all" aria-pressed="true">All</button>
@@ -87,8 +94,8 @@
             </div>
             <section class="board-results" aria-labelledby="resultsTitle">
                 <div class="board-results-header">
-                    <div>
-                        <h2 id="resultsTitle">Reports</h2>
+                    <div class="board-results-heading">
+                        <h2 id="resultsTitle">Results</h2>
                         <p id="itemsAnnouncement" role="status"></p>
                     </div>
                     <button class="board-text-button" id="clearFiltersBtn" type="button" hidden>Clear filters</button>
@@ -138,10 +145,7 @@
 
         <section id="activity-view" class="view-container board-view" aria-labelledby="activityTitle">
             <div class="board-intro">
-                <div>
-                    <h1 id="activityTitle" tabindex="-1">My Activity</h1>
-                </div>
-                <button class="board-primary" type="button" data-open-report><span aria-hidden="true">+</span> Report an item</button>
+                <h1 id="activityTitle" tabindex="-1">My Activity</h1>
             </div>
             <section class="activity-panel" aria-labelledby="myReportsTitle">
                 <h2 id="myReportsTitle" tabindex="-1">My reports</h2>

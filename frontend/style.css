@@ -1,6 +1,6 @@
 :root {
-    --primary: #4f46e5;
-    --primary-hover: #4338ca;
+    --primary: #095cb0;
+    --primary-hover: #084484;
     --secondary: #ec4899;
     --bg-color: #f4f7fb;
     --surface: rgba(255, 255, 255, 0.85);
@@ -14,12 +14,12 @@
     --radius-sm: 12px;
 
     --shadow-soft: 0 10px 30px -5px rgba(0, 0, 0, 0.05);
-    --shadow-float: 0 20px 25px -5px rgba(99, 102, 241, 0.25), 0 10px 10px -5px rgba(99, 102, 241, 0.1);
+    --shadow-float: 0 20px 25px -5px rgba(14, 98, 175, 0.25), 0 10px 10px -5px rgba(14, 98, 175, 0.1);
 
     --lost-color: #b91c1c;
     --lost-bg: #fff1f2;
     --found-color: #047857;
-    --focus-color: #3730a3;
+    --focus-color: #174c82;
     --found-bg: #ecfdf5;
 }
 
@@ -37,7 +37,7 @@
     /* mapping to --text-primary */
     --text-secondary: #9999bb;
     --text-muted: #a6a6c9;
-    --focus-color: #c7d2fe;
+    --focus-color: #cce5fb;
     --card-bg: #1e1e2a;
     --card-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
     --shadow-soft: 0 4px 24px rgba(0, 0, 0, 0.4);
@@ -642,7 +642,7 @@ body {
     gap: 1rem;
     align-items: center;
     padding: 1rem;
-    border: 1px dashed rgba(99, 102, 241, 0.42);
+    border: 1px dashed rgba(14, 98, 175, 0.42);
     border-radius: var(--radius-md);
     background: rgba(238, 246, 243, 0.72);
     cursor: pointer;
@@ -796,7 +796,7 @@ select:focus,
 textarea:focus {
     outline: none;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+    box-shadow: 0 0 0 3px rgba(14, 98, 175, 0.1);
 }
 
 textarea {
@@ -1252,7 +1252,7 @@ textarea {
 
 #verifyAnswerInput:focus {
     border-color: var(--primary);
-    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.12);
+    box-shadow: 0 0 0 4px rgba(14, 98, 175, 0.12);
 }
 
 #verifyAnswerInput.input-error {
@@ -1633,7 +1633,7 @@ textarea {
 }
 
 .edit-profile-btn:hover {
-    background: rgba(99, 102, 241, 0.1);
+    background: rgba(14, 98, 175, 0.1);
 }
 
 .profile-member-since {
@@ -1689,8 +1689,8 @@ textarea {
 }
 
 .trust-badge.helper {
-    background: rgba(99, 102, 241, 0.1);
-    color: #4f46e5;
+    background: rgba(14, 98, 175, 0.1);
+    color: #095cb0;
 }
 
 .trust-badge.top-finder {
@@ -1882,7 +1882,7 @@ textarea {
 .add-watchlist-btn {
     width: 100%;
     border: 2px dashed var(--primary);
-    background: rgba(99, 102, 241, 0.05);
+    background: rgba(14, 98, 175, 0.05);
     color: var(--primary);
     padding: 1rem;
     border-radius: var(--radius-md);
@@ -1898,7 +1898,7 @@ textarea {
 }
 
 .add-watchlist-btn:hover {
-    background: rgba(99, 102, 241, 0.1);
+    background: rgba(14, 98, 175, 0.1);
 }
 
 /* Inbox View */
@@ -1954,12 +1954,12 @@ textarea {
 }
 
 .inbox-tab:hover {
-    background: rgba(99, 102, 241, 0.05);
+    background: rgba(14, 98, 175, 0.05);
     color: var(--primary);
 }
 
 .inbox-tab.active {
-    background: rgba(99, 102, 241, 0.1);
+    background: rgba(14, 98, 175, 0.1);
     color: var(--primary);
     font-weight: 600;
 }
@@ -2029,8 +2029,8 @@ textarea {
 }
 
 .notification-card.unread {
-    background: rgba(99, 102, 241, 0.03);
-    border-color: rgba(99, 102, 241, 0.2);
+    background: rgba(14, 98, 175, 0.03);
+    border-color: rgba(14, 98, 175, 0.2);
 }
 
 .notif-icon {
@@ -2224,7 +2224,7 @@ textarea {
     gap: 0.75rem;
     margin: 1rem 0;
     padding: 0.75rem;
-    background: rgba(99, 102, 241, 0.05);
+    background: rgba(14, 98, 175, 0.05);
     border-radius: var(--radius-sm);
     text-transform: none;
     font-size: 0.9rem;
@@ -2744,14 +2744,14 @@ textarea {
 }
 
 #verifyBackBtn:hover {
-    background: rgba(99, 102, 241, 0.1);
+    background: rgba(14, 98, 175, 0.1);
     transform: translateY(-1px);
 }
 
 
 .verify-protocol-card {
-    background: rgba(99, 102, 241, 0.05);
-    border: 1px solid rgba(99, 102, 241, 0.2);
+    background: rgba(14, 98, 175, 0.05);
+    border: 1px solid rgba(14, 98, 175, 0.2);
     border-radius: var(--radius-md);
     padding: 1.5rem;
     display: flex;
@@ -2860,7 +2860,7 @@ textarea {
 }
 
 .security-question-box {
-    background: rgba(99, 102, 241, 0.1);
+    background: rgba(14, 98, 175, 0.1);
     padding: 1rem;
     border-radius: var(--radius-sm);
     margin-bottom: 1rem;
@@ -2914,7 +2914,7 @@ textarea {
 
 .upload-area:hover {
     border-color: var(--primary);
-    background: rgba(99, 102, 241, 0.02);
+    background: rgba(14, 98, 175, 0.02);
 }
 
 .upload-area .upload-icon {
@@ -3068,8 +3068,8 @@ dialog::backdrop {
 .profile-avatar {
     display: grid;
     place-items: center;
-    background: #c7d2fe;
-    color: #3730a3;
+    background: #cce5fb;
+    color: #174c82;
     font-weight: 700;
 }
 
@@ -3128,8 +3128,78 @@ dialog::backdrop {
 }
 
 /* Board and activity share the same controls, row spacing, and report badges. */
+.foundit-shell {
+    --primary: #095cb0;
+    --primary-hover: #084484;
+    --bg-color: #f4f8fb;
+    --surface: #fffffff0;
+    --surface-solid: #fff;
+    --text-main: #12283d;
+    --text-muted: #4c6277;
+    --border: #d4e0e9;
+    --focus-color: #075ca9;
+    --selected-surface: #dceeff;
+    --hero-surface: #e7f4fd;
+    --hero-border: #c7ddeb;
+    --header-glass: #edf7ffc9;
+    --glass-rim: #ffffffcf;
+    --search-outline: #71899e;
+    --search-shadow: 0 8px 22px #153d6016;
+    --found-tile: #e6f1ea;
+    --found-ink: #24583d;
+    --lost-tile: #e0eefc;
+    --lost-ink: #174c82;
+    --shell-width: 1120px;
+    background-image: none;
+    text-transform: none;
+}
+
+[data-theme="dark"] .foundit-shell {
+    color-scheme: dark;
+    --primary: #175ead;
+    --primary-hover: #206bb9;
+    --bg-color: #101b26;
+    --surface: #182a39ef;
+    --surface-solid: #182a39;
+    --text-main: #f1f7fc;
+    --text-muted: #b2c7d9;
+    --border: #364e62;
+    --focus-color: #96d0ff;
+    --selected-surface: #203f59;
+    --hero-surface: #192f43;
+    --hero-border: #36536c;
+    --header-glass: #152c40cd;
+    --glass-rim: #bedff54a;
+    --search-outline: #829caf;
+    --search-shadow: 0 8px 22px #0817275c;
+    --found-tile: #253a31;
+    --found-ink: #b3e5c6;
+    --lost-tile: #243f59;
+    --lost-ink: #b8ddff;
+}
+
+.foundit-shell .app-container {
+    padding: clamp(1rem, 2.5vw, 1.6rem) clamp(.75rem, 4vw, 2rem) 2rem;
+    scroll-margin-top: 7rem;
+}
+
+.skip-link {
+    position: fixed;
+    z-index: 101;
+    inset: .75rem auto auto .75rem;
+    transform: translateY(calc(-100% - 1rem));
+    border-radius: 8px;
+    padding: .65rem .9rem;
+    color: var(--text-main);
+    background: var(--surface-solid);
+}
+
+.skip-link:focus {
+    transform: none;
+}
+
 .board-view {
-    max-width: 1120px;
+    max-width: var(--shell-width, 1120px);
     margin: 0 auto;
     text-transform: none;
 }
@@ -3168,6 +3238,116 @@ dialog::backdrop {
     background: var(--primary);
     color: white;
     border-radius: 999px;
+}
+
+.global-header--floating {
+    padding: .75rem clamp(.75rem, 4vw, 2rem) 0;
+    background: transparent;
+    border-bottom: 0;
+    pointer-events: none;
+}
+
+.global-header--floating .header-container {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+    gap: .35rem .75rem;
+    max-width: var(--shell-width);
+    padding: .35rem .5rem .35rem .8rem;
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    background: var(--surface);
+    box-shadow: inset 0 1px 0 var(--glass-rim), 0 6px 20px #153b601a;
+    pointer-events: auto;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .global-header--floating .header-container {
+        background: var(--header-glass);
+        -webkit-backdrop-filter: blur(18px) saturate(150%);
+        backdrop-filter: blur(18px) saturate(150%);
+    }
+}
+
+.global-header--floating .logo {
+    justify-self: start;
+    gap: .55rem;
+    color: var(--text-main);
+    font-size: 1.25rem;
+    letter-spacing: -.035em;
+    white-space: nowrap;
+}
+
+.brand-mark {
+    display: block;
+    width: 44px;
+    height: 44px;
+    flex: none;
+}
+
+.global-header--floating .main-nav {
+    gap: .15rem;
+    flex-wrap: nowrap;
+    width: auto;
+    order: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: .15rem;
+}
+
+.global-header--floating .nav-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: .3rem .75rem;
+    border: 0;
+    border-radius: 999px;
+    white-space: nowrap;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.global-header--floating .nav-link:hover,
+.global-header--floating .nav-link.active {
+    background: var(--selected-surface);
+    color: var(--focus-color);
+}
+
+.global-header--floating .header-right {
+    justify-self: end;
+    justify-content: flex-end;
+    gap: .4rem;
+    width: auto;
+}
+
+.global-header--floating :is(.board-primary, .auth-btn, .auth-profile-trigger, .auth-signout) {
+    border-radius: 999px;
+    min-height: 44px;
+    padding: .38rem .7rem;
+    margin-left: 0;
+    white-space: nowrap;
+}
+
+.global-header--floating .auth-btn {
+    box-shadow: none;
+    background: transparent;
+}
+
+.global-header--floating .auth-btn:hover {
+    color: var(--focus-color);
+    background: var(--selected-surface);
+    border-color: var(--border);
+}
+
+.global-header--floating .auth-session {
+    gap: .2rem;
+}
+
+.global-header--floating .auth-profile-trigger:focus-visible {
+    outline: 3px solid var(--focus-color);
+}
+
+.global-header--admin .header-container {
+    grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .board-intro {
@@ -3211,7 +3391,7 @@ dialog::backdrop {
     flex: 0 0 auto;
 }
 
-.board-primary > span {
+.board-primary .button-plus {
     font-size: 1.3rem;
     line-height: .8;
 }
@@ -3246,25 +3426,11 @@ dialog::backdrop {
 }
 
 .board-controls {
-    padding: .95rem;
-    background: var(--surface-solid);
-    border: 1px solid var(--border);
-    border-radius: 16px;
+    margin-top: 1.1rem;
+    padding-bottom: .8rem;
+    border-bottom: 1px solid var(--border);
     display: grid;
     gap: .75rem;
-}
-
-.board-search {
-    position: relative;
-}
-
-.board-search svg {
-    position: absolute;
-    inset-inline-start: .95rem;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--text-muted);
-    pointer-events: none;
 }
 
 .board-controls input, .board-controls select, .listing-share input {
@@ -3280,15 +3446,97 @@ dialog::backdrop {
     color: var(--text-main);
 }
 
-.board-search input {
-    padding-inline-start: 2.75rem;
-    font-size: 1rem;
-    min-height: 48px;
-}
-
-.board-controls input::placeholder {
+.board-controls input::placeholder, .board-search input::placeholder {
     color: var(--text-muted);
     opacity: 1;
+}
+
+/* Keep the group together while giving the search a quiet reading surface. */
+.board-search-backdrop {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: grid;
+    align-items: center;
+    border: 1px solid var(--hero-border);
+    border-radius: 22px;
+    background: var(--hero-surface);
+}
+
+.campus-art {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.board-search-content {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 1.15rem clamp(1rem, 3vw, 2.4rem);
+    background: var(--hero-surface);
+}
+
+.board-search-backdrop h1 {
+    font-size: clamp(1.85rem, 3.4vw, 2.75rem);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -.055em;
+    text-wrap: balance;
+}
+
+.board-search {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    width: min(100%, 35rem);
+    min-width: 0;
+    padding: .25rem .3rem .25rem clamp(.65rem, 2vw, 1.1rem);
+    border: 1px solid var(--search-outline);
+    border-radius: 999px;
+    background: var(--surface-solid);
+    box-shadow: var(--search-shadow);
+}
+
+.board-search:has(input:focus) {
+    outline: 3px solid var(--focus-color);
+    outline-offset: 3px;
+}
+
+.board-search input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    font: inherit;
+    color: var(--text-main);
+    background: transparent;
+    border: 0;
+}
+
+.board-search input:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+.board-search-submit {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+}
+
+.board-search-submit:hover {
+    background: var(--primary-hover);
 }
 
 .board-filters, .board-filter-actions, .board-type-tabs {
@@ -3308,27 +3556,28 @@ dialog::backdrop {
 
 .board-type-tabs {
     gap: .2rem;
-    background: var(--bg-color);
-    border-radius: 11px;
-    padding: .2rem;
 }
 
 .board-type-tabs .tab-btn {
     padding: .45rem 1rem;
-    min-height: 36px;
-    color: var(--text-muted);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 9px;
+    min-height: 44px;
+    color: var(--text-main);
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 999px;
     font: inherit;
     font-weight: 600;
     cursor: pointer;
 }
 
 .board-type-tabs .tab-btn.active {
-    background: var(--surface-solid);
-    border-color: var(--border);
+    background: var(--selected-surface);
+    border-color: var(--selected-surface);
     color: var(--focus-color);
+}
+
+.board-type-tabs .tab-btn:not(.active):hover {
+    border-color: var(--search-outline);
 }
 
 .board-advanced {
@@ -3354,12 +3603,19 @@ dialog::backdrop {
     align-items: center;
     justify-content: space-between;
     gap: .75rem;
-    margin-bottom: .65rem;
+    margin-bottom: .85rem;
+}
+
+.board-results-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .25rem .65rem;
 }
 
 .board-results h2, .activity-panel h2 {
-    font-size: 1.25rem;
-    letter-spacing: -.02em;
+    font-size: 1.5rem;
+    letter-spacing: -.035em;
 }
 
 .board-results-header p, .board-filter-summary, .activity-status,
@@ -3375,54 +3631,71 @@ dialog::backdrop {
 
 .board-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 316px), 1fr));
-    gap: .7rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+    gap: .8rem;
 }
 
 .report-card.item-card {
     min-width: 0;
     display: grid;
     align-items: center;
-    grid-template-columns: 76px minmax(0, 1fr);
-    gap: .85rem;
-    padding: .75rem;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+    gap: 0;
+    padding: 0;
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 17px;
     box-shadow: none;
     background: var(--surface-solid);
     color: var(--text-main);
     text-decoration: none;
     animation: none;
-    transition: border-color 150ms ease;
+    transition: border-color 150ms ease, transform 150ms ease;
 }
 
 .report-card.item-card:hover {
-    transform: none;
+    transform: translateY(-2px);
     box-shadow: none;
     border-color: var(--focus-color);
 }
 
-.report-card-media {
-    width: 76px;
-    height: 76px;
-    display: grid;
-    place-items: center;
-    border-radius: 9px;
-    overflow: hidden;
-    background: var(--bg-color);
-    color: var(--text-muted);
+.report-card:has(.report-card-media) {
+    grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
 }
 
-.report-card-media svg {
-    width: 28px;
-    height: 28px;
+.report-card-media {
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    min-height: 8.5rem;
+    background: var(--bg-color);
 }
 
 .report-card-media img {
     display: block;
     width: 100%;
-    height: 100%;
-    object-fit: cover;
+    height: clamp(8.5rem, 16vw, 11rem);
+    object-fit: contain;
+}
+
+.report-card-body {
+    padding: clamp(.8rem, 2vw, 1.2rem);
+}
+
+.report-photo-note {
+    margin-top: .5rem;
+    color: var(--text-muted);
+    font-size: .78rem;
+}
+
+.report-badge.report-badge-lost {
+    background: var(--lost-tile);
+    color: var(--lost-ink);
+}
+
+.report-badge.report-badge-found {
+    background: var(--found-tile);
+    color: var(--found-ink);
 }
 
 .report-card-body, .activity-row-details {
@@ -3457,23 +3730,13 @@ dialog::backdrop {
 .report-badge, .report-state {
     display: inline-block;
     width: fit-content;
-    border-radius: 5px;
+    border-radius: 999px;
     color: var(--text-main);
     background: var(--bg-color);
     font-size: .72rem;
     font-weight: 700;
     padding: .15rem .4rem;
     text-transform: capitalize;
-}
-
-.report-badge-lost {
-    background: #eef2ff;
-    color: #3730a3;
-}
-
-.report-badge-found {
-    background: #dcfce7;
-    color: #14532d;
 }
 
 .board-notice {
@@ -3514,8 +3777,8 @@ dialog::backdrop {
 .activity-panel {
     background: var(--surface-solid);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 1rem;
+    border-radius: 18px;
+    padding: clamp(1rem, 3vw, 1.5rem);
     min-width: 0;
 }
 
@@ -3657,6 +3920,48 @@ dialog::backdrop {
     text-transform: none;
 }
 
+.foundit-shell .dialog-hero:has(.dialog-icon) {
+    grid-template-columns: 5.25rem minmax(0, 1fr);
+    align-items: start;
+    gap: .9rem;
+}
+
+.foundit-shell .dialog-icon {
+    min-height: 5.25rem;
+    border-radius: 14px;
+}
+
+.foundit-shell .dialog-icon svg {
+    width: 2rem;
+    height: 2rem;
+}
+
+.foundit-shell .dialog-hero.lost .dialog-icon {
+    background: var(--lost-tile);
+    color: var(--lost-ink);
+}
+
+.foundit-shell .dialog-hero.found .dialog-icon {
+    background: var(--found-tile);
+    color: var(--found-ink);
+}
+
+.foundit-shell .dialog-hero h2 {
+    font-size: clamp(1.45rem, 3.8vw, 2.5rem);
+    line-height: 1.06;
+    overflow-wrap: anywhere;
+}
+
+.foundit-shell .dialog-details {
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+}
+
+.foundit-shell .dialog-details div {
+    min-width: 0;
+    background: var(--surface-solid);
+}
+
 .listing-share {
     display: flex;
     flex-wrap: wrap;
@@ -3676,7 +3981,80 @@ dialog::backdrop {
     text-transform: capitalize;
 }
 
+@media (max-width: 700px) {
+    .board-search-content {
+        display: grid;
+        padding: .85rem 1rem 1.1rem;
+        gap: .8rem;
+        justify-content: stretch;
+    }
+
+    .board-search {
+        width: 100%;
+    }
+
+    .global-header--floating:not(.global-header--admin) .header-container {
+        grid-template-columns: minmax(0, 1fr) auto;
+        border-radius: 20px;
+    }
+
+    .global-header--floating .main-nav {
+        grid-row: 2;
+        grid-column: 1;
+        justify-self: start;
+    }
+
+    .global-header--floating:not(.global-header--admin) .header-right {
+        display: contents;
+    }
+
+    .global-header--floating #authArea,
+    .global-header--floating #reportItemBtn {
+        grid-column: 2;
+        justify-self: end;
+    }
+
+    .global-header--floating #authArea {
+        grid-row: 1;
+    }
+
+    .global-header--floating #reportItemBtn {
+        grid-row: 2;
+    }
+}
+
 @media (max-width: 550px) {
+    .global-header--floating .header-container {
+        padding-inline: .5rem;
+    }
+
+    .global-header--floating .auth-user-name,
+    .global-header--floating .auth-btn svg,
+    .global-header--floating .report-button-detail {
+        display: none;
+    }
+
+    .global-header--floating .auth-profile-trigger {
+        min-width: 44px;
+        justify-content: center;
+    }
+
+    .board-search-backdrop {
+        border-radius: 17px;
+    }
+
+    .foundit-shell .dialog-hero:has(.dialog-icon) {
+        grid-template-columns: 3.5rem minmax(0, 1fr);
+    }
+
+    .foundit-shell .dialog-icon {
+        min-height: 3.5rem;
+    }
+
+    .foundit-shell .dialog-details {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .board-intro {
         align-items: flex-start;
         flex-direction: column;
@@ -3701,5 +4079,17 @@ dialog::backdrop {
     .report-management-row {
         flex-direction: column;
         align-items: stretch;
+    }
+}
+
+@media (max-width: 380px) {
+    .global-header--floating .nav-link {
+        padding-inline: .5rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .report-card.item-card:hover {
+        transform: none;
     }
 }

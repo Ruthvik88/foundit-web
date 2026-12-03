@@ -23,18 +23,6 @@ const pool = require('../db');
 
 const SEED_IMAGE_DIR = path.join(__dirname, '..', 'seed-images');
 
-// Fallback demo images (already hosted on Cloudinary's public demo cloud).
-// Rotated so every seeded item gets a valid image_url even when no local
-// seed image exists for it.
-const DEMO_IMAGES = [
-  'https://res.cloudinary.com/demo/image/upload/sample.jpg',
-  'https://res.cloudinary.com/demo/image/upload/cld-sample.jpg',
-  'https://res.cloudinary.com/demo/image/upload/cld-sample-2.jpg',
-  'https://res.cloudinary.com/demo/image/upload/cld-sample-3.jpg',
-  'https://res.cloudinary.com/demo/image/upload/cld-sample-4.jpg',
-  'https://res.cloudinary.com/demo/image/upload/cld-sample-5.jpg',
-];
-
 const DEMO_USERS = [
   { name: 'Demo Student One', email: 'demo1@college.edu', password: 'Demo@1234' },
   { name: 'Demo Student Two', email: 'demo2@college.edu', password: 'Demo@1234' },
@@ -182,7 +170,7 @@ if (cloudinaryConfigured) {
     api_secret: process.env.CLOUDINARY_API_SECRET,
   });
 } else {
-  console.warn('Cloudinary not configured — seed images will use remote demo URLs as-is.');
+  console.warn('Cloudinary not configured. Demo reports will be created without photos.');
 }
 
 function findLocalSeedImage(slug) {
@@ -193,28 +181,16 @@ function findLocalSeedImage(slug) {
   return null;
 }
 
-/**
- * Resolve an image_url for an item:
- *  1. Upload backend/seed-images/<slug>.jpg (if present) to folder "foundit-seed".
- *  2. Otherwise upload a rotating Cloudinary demo image into "foundit-seed".
- *  3. If any upload fails, fall back to the remote demo URL string so
- *     image_url is still never null.
- */
-async function resolveImageUrl(slug, fallbackIndex) {
-  const demoUrl = DEMO_IMAGES[fallbackIndex % DEMO_IMAGES.length];
-  if (!cloudinaryConfigured) return demoUrl;
-
+// A demo photo must show the matching item.
+async function resolveImageUrl(slug) {
   const localFile = findLocalSeedImage(slug);
+  if (!cloudinaryConfigured || !localFile) return null;
   try {
-    if (localFile) {
-      const result = await cloudinary.uploader.upload(localFile, { folder: 'foundit-seed' });
-      return { url: result.secure_url, source: 'local' };
-    }
-    const result = await cloudinary.uploader.upload(demoUrl, { folder: 'foundit-seed' });
-    return { url: result.secure_url, source: 'demo-upload' };
+    const result = await cloudinary.uploader.upload(localFile, { folder: 'foundit-seed' });
+    return result.secure_url;
   } catch (err) {
-    console.warn(`Image upload failed for "${slug}" (${err.message}) — using remote URL fallback.`);
-    return { url: demoUrl, source: 'demo-url' };
+    console.warn(`Image upload failed for "${slug}" (${err.message}). Creating report without a photo.`);
+    return null;
   }
 }
 
@@ -251,10 +227,8 @@ async function main() {
   let inserted = 0;
   let skipped = 0;
   let withImages = 0;
-  const imageSources = { local: 0, 'demo-upload': 0, 'demo-url': 0 };
 
-  for (let i = 0; i < ITEMS.length; i += 1) {
-    const item = ITEMS[i];
+  for (const item of ITEMS) {
 
     const existing = await pool.query('SELECT id FROM items WHERE title = $1', [item.title]);
     if (existing.rows.length > 0) {
@@ -262,10 +236,7 @@ async function main() {
       continue;
     }
 
-    const resolved = await resolveImageUrl(item.slug, i);
-    const imageUrl = typeof resolved === 'string' ? resolved : resolved.url;
-    const source = typeof resolved === 'string' ? 'demo-url' : resolved.source;
-    imageSources[source] = (imageSources[source] || 0) + 1;
+    const imageUrl = await resolveImageUrl(item.slug);
     if (imageUrl) withImages += 1;
 
     const reporterId = reporterIds[item.reporter];
@@ -300,8 +271,7 @@ async function main() {
   console.log('— Seed summary —');
   console.log(`Users:    ${usersCreated} created, ${DEMO_USERS.length - usersCreated} already existed`);
   console.log(`Items:    ${inserted} inserted, ${skipped} skipped (title already exists)`);
-  console.log(`Images:   ${withImages}/${ITEMS.length} items have a non-null image_url`);
-  console.log(`Sources:  local=${imageSources.local || 0}, cloudinary-demo-upload=${imageSources['demo-upload'] || 0}, remote-url-fallback=${imageSources['demo-url'] || 0}`);
+  console.log(`Images:   ${withImages}/${inserted} new items include a product photo`);
 }
 
 main()

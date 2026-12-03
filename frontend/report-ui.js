@@ -40,13 +40,28 @@ function reportBadge(type) {
         : '<span class="report-badge report-badge-lost">Lost</span>';
 }
 
-export function renderBoardCard(item, fallbackIcon) {
-    const image = item.image
-        ? `<img src="${escapeHtml(item.image)}" alt="" width="88" height="88" loading="lazy" decoding="async">`
-        : fallbackIcon;
+// Only the original unowned demo records in seed.sql get illustrative photos.
+const seedReferences = new Map([
+    ['MacBook Pro Charger', ['Library 3rd Floor, near windows', 'charger']],
+    ['Black North Face Beanie', ['Student Union Cafeteria', 'beanie']],
+    ['Hydro Flask 32oz', ['Science Building Room 104', 'bottle']],
+    ['Dorm Keys with Lanyard', ['Main Quad', 'keys']],
+    ['Sony WH-1000XM4 Headphones', ['Gym Weight Room', 'headphones']],
+    ['Silver Casio Watch', ['Art Studio B', 'watch']],
+]);
+
+export function seedReferenceImage(report) {
+    if (report.image_url || report.reported_by !== null) return null;
+    const reference = seedReferences.get(report.title);
+    return reference && report.location === reference[0] ? `/assets/references/${reference[1]}.webp` : null;
+}
+
+export function renderBoardCard(item) {
+    const url = item.image || item.referenceImage;
+    const photoNote = item.referenceImage ? 'Reference image' : 'No photo provided';
     return `
-        <a class="report-card item-card" href="${listingPath(item.id)}" data-listing-id="${escapeHtml(item.id)}">
-            <div class="report-card-media" aria-hidden="true">${image}</div>
+        <a class="report-card item-card" href="${listingPath(item.id)}" data-listing-id="${escapeHtml(item.id)}" data-report-type="${escapeHtml(item.type)}">
+            ${url ? `<div class="report-card-media"><img src="${escapeHtml(url)}" alt="" width="160" height="160" loading="lazy" decoding="async"></div>` : ''}
             <div class="report-card-body">
                 <div class="report-card-badges">
                     ${reportBadge(item.type)}
@@ -55,6 +70,7 @@ export function renderBoardCard(item, fallbackIcon) {
                 <h3>${escapeHtml(item.name)}</h3>
                 <p class="report-card-location">${escapeHtml(item.location)}</p>
                 <p class="report-card-date">${formatItemDate(item.date)}</p>
+                <p class="report-photo-note"${item.image ? ' hidden' : ''}>${photoNote}</p>
             </div>
         </a>`;
 }
