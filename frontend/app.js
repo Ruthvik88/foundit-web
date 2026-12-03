@@ -6,7 +6,7 @@
 const API_BASE = 'https://foundit-web.onrender.com';
 
 import { boardPath, defaultFilters, isPlainLinkClick, listingPath, readBoardFilters, readRoute } from './board-navigation.js';
-import { canManageReport, categoryLabels, escapeHtml, formatItemDate, reportStatus, reportStatusLabel, renderBoardCard, renderClaims, renderOwnedReport } from './report-ui.js';
+import { canManageReport, categoryLabels, escapeHtml, formatItemDate, reportStatus, reportStatusLabel, renderBoardCard, renderClaims, renderOwnedReport, seedReferenceImage } from './report-ui.js';
 
 // ── State ────────────────────────────────────────────────────
 let items = [];
@@ -137,6 +137,7 @@ function mapItem(apiItem) {
         expiresAt: apiItem.expires_at,
         icon: apiItem.emoji,
         image: apiItem.image_url,
+        referenceImage: seedReferenceImage(apiItem),
         question: apiItem.verification_question,
         status: reportStatus(apiItem),
         variance: Math.floor(Math.random() * 3) + 1,
@@ -729,9 +730,19 @@ function init() {
     });
 }
 
+// Capture image errors for both initial results and later pages.
+itemsGrid.addEventListener('error', event => {
+    const media = event.target.closest('.report-card-media');
+    if (!media) return;
+    const note = media.closest('.report-card').querySelector('.report-photo-note');
+    media.remove();
+    note.textContent = 'Image unavailable';
+    note.hidden = false;
+}, true);
+
 function renderItems(appended = null) {
     const cards = (appended || items)
-        .map(item => renderBoardCard(item, categoryIcons[item.category] || categoryIcons.other)).join('');
+        .map(renderBoardCard).join('');
     if (appended) itemsGrid.insertAdjacentHTML('beforeend', cards);
     else itemsGrid.innerHTML = cards;
     emptyState.hidden = items.length > 0;
@@ -801,6 +812,10 @@ function setupEventListeners() {
     categoryFilter.addEventListener('change', () => updateBoardFilters({ category: categoryFilter.value }));
     statusFilter.addEventListener('change', () => updateBoardFilters({ status: statusFilter.value }));
     searchInput.addEventListener('input', () => updateBoardFilters({ q: searchInput.value }, true));
+    document.getElementById('boardSearchForm').addEventListener('submit', event => {
+        event.preventDefault();
+        updateBoardFilters({ q: searchInput.value });
+    });
     locationFilter.addEventListener('input', () => updateBoardFilters({ location: locationFilter.value }, true));
     advancedFiltersBtn.addEventListener('click', () => setAdvancedFilters(advancedFilters.hidden));
     document.getElementById('clearFiltersBtn').addEventListener('click', () => {
@@ -1101,8 +1116,9 @@ function renderListing(item) {
         day: 'numeric',
         year: 'numeric'
     });
-    const dialogMedia = item.image
-        ? `<div class="dialog-photo"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}"></div>`
+    const photo = item.image || item.referenceImage;
+    const dialogMedia = photo
+        ? `<div class="dialog-photo"><img src="${escapeHtml(photo)}" alt="${escapeHtml(item.name)}"></div>`
         : `<div class="dialog-icon">${categoryIcons[item.category] || categoryIcons['other']}</div>`;
 
     dialogContent.innerHTML = `
@@ -1112,6 +1128,7 @@ function renderListing(item) {
                 <span class="item-status ${item.type}">${escapeHtml(item.type)} item</span>
                 <h2 id="dialogTitle">${escapeHtml(item.name)}</h2>
                 <p>${escapeHtml(item.description)}</p>
+                ${item.referenceImage ? '<p class="report-photo-note">Reference image</p>' : ''}
             </div>
         </div>
         <div class="dialog-details">
