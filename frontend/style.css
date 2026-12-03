@@ -3425,6 +3425,18 @@ dialog::backdrop {
     cursor: wait;
 }
 
+.guest-option .board-secondary {
+    width: 100%;
+    min-height: 44px;
+    border-radius: var(--radius-md);
+    border-color: var(--search-outline);
+    color: var(--focus-color);
+}
+
+.guest-option .board-secondary:hover:not(:disabled) {
+    background: var(--selected-surface);
+}
+
 .board-controls {
     margin-top: 1.1rem;
     padding-bottom: .8rem;
